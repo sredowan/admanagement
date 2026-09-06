@@ -259,7 +259,12 @@ export default function InvoiceViewPage() {
     );
   }
 
-  const adCostItems = invoice.items?.filter((i) => i.itemType === "AdCost") || [];
+  const adCostItems = (invoice.items?.filter((i) => i.itemType === "AdCost") || [])
+    .sort((a, b) => {
+      const dateA = a.date ? new Date(a.date).getTime() : 0;
+      const dateB = b.date ? new Date(b.date).getTime() : 0;
+      return dateB - dateA; // Most recent first
+    });
   const otherItems = invoice.items?.filter((i) => i.itemType !== "AdCost") || [];
 
   // Calculate Ad Spend Costs (USD conversion apply)

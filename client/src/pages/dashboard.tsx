@@ -41,6 +41,7 @@ import {
   Area,
 } from "recharts";
 import { cn } from "@/lib/utils";
+import { formatCurrency, formatPercent } from "@/lib/currency";
 
 export default function Dashboard() {
   const { data: metrics, isLoading: metricsLoading } = useQuery<DashboardMetrics>({
@@ -67,16 +68,7 @@ export default function Dashboard() {
     queryKey: ["/api/expenses"],
   });
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat("en-BD", {
-      style: "currency",
-      currency: "BDT",
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(amount);
-  };
 
-  const formatPercent = (value: number) => `${value.toFixed(1)}%`;
 
   // Advanced analytics calculations
   const analytics = useMemo(() => {
@@ -424,20 +416,20 @@ export default function Dashboard() {
                 <AreaChart data={analytics.monthlyTrend}>
                   <defs>
                     <linearGradient id="colorRevenue" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#22c55e" stopOpacity={0.3} />
-                      <stop offset="95%" stopColor="#22c55e" stopOpacity={0} />
+                      <stop offset="5%" stopColor="hsl(var(--chart-2))" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="hsl(var(--chart-2))" stopOpacity={0} />
                     </linearGradient>
                     <linearGradient id="colorExpenses" x1="0" y1="0" x2="0" y2="1">
-                      <stop offset="5%" stopColor="#ef4444" stopOpacity={0.3} />
-                      <stop offset="95%" stopColor="#ef4444" stopOpacity={0} />
+                      <stop offset="5%" stopColor="hsl(var(--chart-5))" stopOpacity={0.3} />
+                      <stop offset="95%" stopColor="hsl(var(--chart-5))" stopOpacity={0} />
                     </linearGradient>
                   </defs>
                   <CartesianGrid strokeDasharray="3 3" />
                   <XAxis dataKey="month" />
                   <YAxis tickFormatter={(val) => `${(val / 1000).toFixed(0)}k`} />
                   <Tooltip formatter={(value) => formatCurrency(value as number)} />
-                  <Area type="monotone" dataKey="revenue" stroke="#22c55e" fillOpacity={1} fill="url(#colorRevenue)" name="Revenue" />
-                  <Area type="monotone" dataKey="expenses" stroke="#ef4444" fillOpacity={1} fill="url(#colorExpenses)" name="Expenses" />
+                  <Area type="monotone" dataKey="revenue" stroke="hsl(var(--chart-2))" fillOpacity={1} fill="url(#colorRevenue)" name="Revenue" />
+                  <Area type="monotone" dataKey="expenses" stroke="hsl(var(--chart-5))" fillOpacity={1} fill="url(#colorExpenses)" name="Expenses" />
                 </AreaChart>
               </ResponsiveContainer>
             ) : (

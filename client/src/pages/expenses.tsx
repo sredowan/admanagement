@@ -52,6 +52,7 @@ import {
     ResponsiveContainer,
 } from "recharts";
 import { cn } from "@/lib/utils";
+import { formatCurrency } from "@/lib/currency";
 
 const CATEGORY_ICONS: Record<string, any> = {
     Rent: Building2,
@@ -219,14 +220,6 @@ export default function ExpensesPage() {
         });
     };
 
-    const formatCurrency = (amount: number) => {
-        return new Intl.NumberFormat("en-BD", {
-            style: "currency",
-            currency: "BDT",
-            minimumFractionDigits: 0,
-            maximumFractionDigits: 0,
-        }).format(amount);
-    };
 
     const categories = ["Rent", "Salary", "Utility", "Food", "Transport", "Misc"];
 
@@ -556,7 +549,7 @@ export default function ExpensesPage() {
                                     <XAxis type="number" tickFormatter={(val) => formatCurrency(val)} />
                                     <YAxis type="category" dataKey="name" width={80} />
                                     <Tooltip formatter={(value) => formatCurrency(value as number)} />
-                                    <Bar dataKey="amount" fill="#ef4444" radius={[0, 4, 4, 0]} />
+                                    <Bar dataKey="amount" fill="hsl(var(--chart-5))" radius={[0, 4, 4, 0]} />
                                 </BarChart>
                             </ResponsiveContainer>
                         ) : (
@@ -751,7 +744,8 @@ export default function ExpensesPage() {
                                                 </div>
                                                 <div className="flex items-center gap-3">
                                                     <span className="font-bold text-red-600 font-mono">-{formatCurrency(expense.amount)}</span>
-                                                    <Button variant="ghost" size="icon" onClick={() => deleteExpenseMutation.mutate(expense.id)}>
+                                                    <Button variant="ghost" size="icon"
+                                                    aria-label="Delete expense" onClick={() => deleteExpenseMutation.mutate(expense.id)}>
                                                         <Trash2 className="h-4 w-4 text-muted-foreground hover:text-red-500" />
                                                     </Button>
                                                 </div>
@@ -815,7 +809,8 @@ export default function ExpensesPage() {
                                                         -{formatCurrency(expense.amount)}
                                                     </TableCell>
                                                     <TableCell>
-                                                        <Button variant="ghost" size="icon" onClick={() => deleteExpenseMutation.mutate(expense.id)}>
+                                                        <Button variant="ghost" size="icon"
+                                                        aria-label="Delete expense" onClick={() => deleteExpenseMutation.mutate(expense.id)}>
                                                             <Trash2 className="h-4 w-4" />
                                                         </Button>
                                                     </TableCell>

@@ -32,6 +32,7 @@ import {
 } from "lucide-react";
 import type { Invoice, Client } from "@shared/schema";
 import { format, safeFormat } from "@/lib/date";
+import { formatCurrency } from "@/lib/currency";
 
 export default function InvoicesPage() {
   const [, navigate] = useLocation();
@@ -82,14 +83,6 @@ export default function InvoicesPage() {
     return clients?.find((c) => c.id === clientId)?.companyName || "Unknown";
   };
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat("en-BD", {
-      style: "currency",
-      currency: "BDT",
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(amount);
-  };
 
   const getStatusBadge = (status: string) => {
     const variants: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
@@ -255,6 +248,7 @@ export default function InvoicesPage() {
                             <Button
                               variant="ghost"
                               size="icon"
+                              aria-label="View invoice"
                               asChild
                               data-testid={`button-view-invoice-${invoice.id}`}
                             >
@@ -265,6 +259,7 @@ export default function InvoicesPage() {
                             <Button
                               variant="ghost"
                               size="icon"
+                              aria-label="Delete invoice"
                               onClick={() => deleteMutation.mutate(invoice.id)}
                               disabled={deleteMutation.isPending}
                               data-testid={`button-delete-invoice-${invoice.id}`}

@@ -29,6 +29,7 @@ import {
 } from "recharts";
 import type { Client, Invoice, AdCost, Payment, InvoiceWithDetails, Expense } from "@shared/schema";
 import { cn } from "@/lib/utils";
+import { formatCurrency, formatPercent } from "@/lib/currency";
 import {
     Loader2,
     Printer,
@@ -267,10 +268,7 @@ export default function ReportsPage() {
             .map(([name, value]) => ({ name, value }));
     }, [reportData]);
 
-    const formatCurrency = (amount: number) =>
-        new Intl.NumberFormat("en-BD", { style: "currency", currency: "BDT", minimumFractionDigits: 0 }).format(amount);
 
-    const formatPercent = (value: number) => `${value.toFixed(1)}%`;
 
     if (isLoading) {
         return <div className="flex h-screen items-center justify-center"><Loader2 className="h-8 w-8 animate-spin" /></div>;
@@ -540,9 +538,9 @@ export default function ReportsPage() {
                                 <YAxis />
                                 <Tooltip formatter={(value) => formatCurrency(value as number)} />
                                 <Legend />
-                                <Bar dataKey="billed" name="Billed" fill="#94a3b8" radius={[4, 4, 0, 0]} />
-                                <Bar dataKey="received" name="Collected" fill="#0ea5e9" radius={[4, 4, 0, 0]} />
-                                <Bar dataKey="profit" name="Realized Profit" fill="#22c55e" radius={[4, 4, 0, 0]} />
+                                <Bar dataKey="billed" name="Billed" fill="hsl(var(--muted-foreground))" radius={[4, 4, 0, 0]} />
+                                <Bar dataKey="received" name="Collected" fill="hsl(var(--chart-1))" radius={[4, 4, 0, 0]} />
+                                <Bar dataKey="profit" name="Realized Profit" fill="hsl(var(--chart-2))" radius={[4, 4, 0, 0]} />
                             </BarChart>
                         </ResponsiveContainer>
                     </CardContent>

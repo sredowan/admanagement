@@ -36,6 +36,7 @@ import { Plus, Search, Users, Pencil, Trash2, Mail, Phone } from "lucide-react";
 import type { Client, InsertClient } from "@shared/schema";
 import { clientFormSchema } from "@shared/schema";
 import { z } from "zod";
+import { formatCurrency } from "@/lib/currency";
 
 type ClientFormData = z.infer<typeof clientFormSchema>;
 
@@ -319,14 +320,6 @@ export default function ClientsPage() {
     setEditingClient(undefined);
   };
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat("en-BD", {
-      style: "currency",
-      currency: "BDT",
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(amount);
-  };
 
   return (
     <div className="p-6 space-y-6">
@@ -457,6 +450,7 @@ export default function ClientsPage() {
                           <Button
                             variant="ghost"
                             size="icon"
+                            aria-label="Edit client"
                             onClick={() => handleEdit(client)}
                             data-testid={`button-edit-client-${client.id}`}
                           >
@@ -465,6 +459,7 @@ export default function ClientsPage() {
                           <Button
                             variant="ghost"
                             size="icon"
+                            aria-label="Delete client"
                             onClick={() => deleteMutation.mutate(client.id)}
                             disabled={deleteMutation.isPending}
                             data-testid={`button-delete-client-${client.id}`}

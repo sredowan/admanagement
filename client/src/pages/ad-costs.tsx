@@ -71,6 +71,7 @@ import { startOfMonth, endOfMonth, subMonths, addDays } from "date-fns";
 import { z } from "zod";
 import { cn } from "@/lib/utils";
 import { SiFacebook, SiGoogle, SiLinkedin, SiYoutube } from "react-icons/si";
+import { formatCurrency } from "@/lib/currency";
 
 type AdCostFormData = z.infer<typeof adCostFormSchema>;
 
@@ -459,14 +460,6 @@ export default function AdCostsPage() {
     return clients?.find((c) => c.id === clientId)?.companyName || "Unknown";
   };
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat("en-BD", {
-      style: "currency",
-      currency: "BDT",
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(amount);
-  };
 
   const PlatformIcon = ({ platform }: { platform: string }) => {
     const Icon = platformIcons[platform];
@@ -668,6 +661,7 @@ export default function AdCostsPage() {
                           <Button
                             variant="ghost"
                             size="icon"
+                            aria-label="Duplicate ad cost entry"
                             onClick={() => handleDuplicate(cost)}
                             title="Duplicate Entry"
                             className="mr-1"
@@ -677,6 +671,7 @@ export default function AdCostsPage() {
                           <Button
                             variant="ghost"
                             size="icon"
+                            aria-label="Delete ad cost entry"
                             onClick={() => deleteMutation.mutate(cost.id)}
                             disabled={deleteMutation.isPending || !!cost.invoiced}
                             data-testid={`button-delete-ad-cost-${cost.id}`}

@@ -63,6 +63,7 @@ import { format } from "@/lib/date";
 import { cn } from "@/lib/utils";
 import { SiFacebook, SiGoogle, SiLinkedin, SiYoutube } from "react-icons/si";
 import html2pdf from "html2pdf.js";
+import { formatCurrency } from "@/lib/currency";
 
 const platformIcons: Record<string, typeof SiFacebook> = {
   Facebook: SiFacebook,
@@ -195,14 +196,6 @@ export default function InvoiceViewPage() {
     return isLinked || isSameMonth;
   }).sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()) || [];
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat("en-BD", {
-      style: "currency",
-      currency: "BDT",
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(amount);
-  };
 
   const getStatusBadge = (status: string) => {
     const variants: Record<string, "default" | "secondary" | "destructive" | "outline"> = {
@@ -283,7 +276,8 @@ export default function InvoiceViewPage() {
       {/* Header / Config Section - Hidden on Print */}
       <div className="p-6 border-b print:hidden flex flex-col md:flex-row gap-4 justify-between items-center bg-card shadow-sm">
         <div className="flex items-center gap-4">
-          <Button variant="ghost" size="icon" onClick={() => navigate("/invoices")}>
+          <Button variant="ghost" size="icon"
+          aria-label="Back to invoices" onClick={() => navigate("/invoices")}>
             <ArrowLeft className="h-5 w-5" />
           </Button>
           <div>
@@ -496,9 +490,9 @@ export default function InvoiceViewPage() {
           <div className="flex justify-between items-start border-b pb-2">
             <div className="space-y-0.5">
               <div className="flex items-center gap-2">
-                <h1 className="text-lg font-bold tracking-tight">
+                <h2 className="text-lg font-bold tracking-tight">
                   {getSetting("agencyName") || "AdBill Pro"}
-                </h1>
+                </h2>
               </div>
               <div className="text-xs text-gray-500 font-medium leading-tight">
                 {getSetting("agencyAddress") && <p>{getSetting("agencyAddress")}</p>}

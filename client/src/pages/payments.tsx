@@ -73,6 +73,7 @@ import { paymentFormSchema, paymentMethods } from "@shared/schema";
 import { format } from "@/lib/date";
 import { z } from "zod";
 import { cn } from "@/lib/utils";
+import { formatCurrency } from "@/lib/currency";
 
 type PaymentFormData = z.infer<typeof paymentFormSchema>;
 
@@ -408,14 +409,6 @@ export default function PaymentsPage() {
     return invoices?.find((i) => i.id === invoiceId)?.invoiceNumber;
   };
 
-  const formatCurrency = (amount: number) => {
-    return new Intl.NumberFormat("en-BD", {
-      style: "currency",
-      currency: "BDT",
-      minimumFractionDigits: 0,
-      maximumFractionDigits: 0,
-    }).format(amount);
-  };
 
   const MethodIcon = ({ method }: { method: string }) => {
     const Icon = methodIcons[method] || Wallet;
@@ -583,6 +576,7 @@ export default function PaymentsPage() {
                               <Button
                                 variant="ghost"
                                 size="icon"
+                                aria-label="Delete payment"
                                 disabled={deleteMutation.isPending}
                                 data-testid={`button-delete-payment-${payment.id}`}
                               >

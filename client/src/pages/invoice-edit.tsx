@@ -46,6 +46,7 @@ import { format } from "@/lib/date";
 import { subDays, startOfMonth, endOfMonth, parseISO } from "date-fns";
 import { cn } from "@/lib/utils";
 import { SiFacebook, SiGoogle, SiLinkedin, SiYoutube } from "react-icons/si";
+import { formatCurrency } from "@/lib/currency";
 
 const platformIcons: Record<string, typeof SiFacebook> = {
     Facebook: SiFacebook,
@@ -311,14 +312,6 @@ export default function InvoiceEditPage() {
         },
     });
 
-    const formatCurrency = (amount: number) => {
-        return new Intl.NumberFormat("en-BD", {
-            style: "currency",
-            currency: "BDT",
-            minimumFractionDigits: 0,
-            maximumFractionDigits: 0,
-        }).format(amount);
-    };
 
     const PlatformIcon = ({ platform }: { platform: string }) => {
         const Icon = platformIcons[platform];
@@ -335,7 +328,8 @@ export default function InvoiceEditPage() {
     return (
         <div className="p-6 space-y-6">
             <div className="flex items-center gap-4">
-                <Button variant="ghost" size="icon" onClick={() => navigate(`/invoices/${id}`)}>
+                <Button variant="ghost" size="icon"
+                aria-label="Back to invoice" onClick={() => navigate(`/invoices/${id}`)}>
                     <ArrowLeft className="h-4 w-4" />
                 </Button>
                 <div>
@@ -576,7 +570,7 @@ export default function InvoiceEditPage() {
                                             />
                                             {/* Our Cost Field */}
                                             <div className="relative w-[120px]">
-                                                <span className="absolute left-3 -top-2 bg-white px-1 text-[10px] text-muted-foreground">
+                                                <span className="absolute left-3 -top-2 bg-card px-1 text-[10px] text-muted-foreground">
                                                     Our Cost
                                                 </span>
                                                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
@@ -599,7 +593,7 @@ export default function InvoiceEditPage() {
 
                                             {/* Bill Client Field */}
                                             <div className="relative w-[120px]">
-                                                <span className="absolute left-3 -top-2 bg-white px-1 text-[10px] text-muted-foreground">
+                                                <span className="absolute left-3 -top-2 bg-card px-1 text-[10px] text-muted-foreground">
                                                     Bill Client
                                                 </span>
                                                 <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
@@ -622,6 +616,7 @@ export default function InvoiceEditPage() {
                                             <Button
                                                 variant="ghost"
                                                 size="icon"
+                                                aria-label="Remove line item"
                                                 onClick={() => removeAdditionalItem(item.id)}
                                             >
                                                 <Trash2 className="h-4 w-4" />

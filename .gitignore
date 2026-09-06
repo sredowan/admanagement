@@ -7,3 +7,17 @@ vite.config.ts.*
 *.tar.gz
 .local.zip
 .env
+# Secrets
+.env
+php/config.local.php
+deploy/php/config.local.php
+
+# Local debug/probe scripts (contain DB credentials - never commit)
+debug_api.ts
+debug_invoices.ts
+final_check.ts
+retest_db_conn.ts
+test_new_db.ts
+test_original_db.ts
+script/check_db.ts
+script/test_add_client.ts

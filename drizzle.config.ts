@@ -1,8 +1,13 @@
+import "dotenv/config";
 import { defineConfig } from "drizzle-kit";
 
-// Use environment variable or default fallback for running migrations if env not set
-// (Though for safety, environment variable is preferred)
-const DATABASE_URL = process.env.DATABASE_URL || "mysql://u632925822_userbill:Redowan173123@srv2045.hstgr.io:3306/u632925822_agencybilling";
+const DATABASE_URL = process.env.DATABASE_URL;
+
+if (!DATABASE_URL) {
+  throw new Error(
+    "DATABASE_URL is not set. Copy .env.example to .env and fill in your database credentials.",
+  );
+}
 
 export default defineConfig({
   out: "./migrations",

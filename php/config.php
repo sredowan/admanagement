@@ -1,18 +1,25 @@
 <?php
 // Configuration for Hostinger Environment
-// Configuration for Hostinger Environment
-// Detect if running on localhost (dev) or production
-$isLocal = in_array($_SERVER['REMOTE_ADDR'], ['127.0.0.1', '::1']) || strpos($_SERVER['HTTP_HOST'] ?? '', 'localhost') !== false;
+//
+// Credentials are NOT stored in this file. They come from either:
+//   1. php/config.local.php  (gitignored - see config.local.example.php), or
+//   2. environment variables (DB_HOST / DB_NAME / DB_USER / DB_PASS).
+$localConfig = __DIR__ . '/config.local.php';
+$creds = file_exists($localConfig) ? require $localConfig : [];
 
-if ($isLocal) {
-    define('DB_HOST', 'srv2045.hstgr.io'); // Remote SQL for Local Dev
-} else {
-    define('DB_HOST', 'localhost'); // Internal connection on Production
+function config_value(array $creds, string $key, string $envVar): string {
+    $value = $creds[$key] ?? getenv($envVar);
+    if ($value === false || $value === '' || $value === null) {
+        http_response_code(500);
+        die(json_encode(['error' => "Database configuration missing: set $envVar or php/config.local.php"]));
+    }
+    return $value;
 }
 
-define('DB_NAME', 'u632925822_agencybilling');
-define('DB_USER', 'u632925822_userbill'); 
-define('DB_PASS', 'Redowan173123');
+define('DB_HOST', config_value($creds, 'host', 'DB_HOST'));
+define('DB_NAME', config_value($creds, 'name', 'DB_NAME'));
+define('DB_USER', config_value($creds, 'user', 'DB_USER'));
+define('DB_PASS', config_value($creds, 'pass', 'DB_PASS'));
 
 // CORS Configuration
 header("Access-Control-Allow-Origin: *");

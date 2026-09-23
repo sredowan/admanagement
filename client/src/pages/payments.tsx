@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useState, useRef, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -67,7 +67,11 @@ import {
   Wallet,
   Building,
   Smartphone,
+  FileDown,
+  X,
 } from "lucide-react";
+import html2pdf from "html2pdf.js";
+import { PaymentsPdfDocument } from "@/components/payments/payments-pdf-document";
 import type { Payment, Client, Invoice } from "@shared/schema";
 import { paymentFormSchema, paymentMethods } from "@shared/schema";
 import { format } from "@/lib/date";
@@ -353,6 +357,10 @@ export default function PaymentsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedClient, setSelectedClient] = useState<string>("all");
   const [selectedMethod, setSelectedMethod] = useState<string>("all");
+  const [dateFrom, setDateFrom] = useState<string>("");
+  const [dateTo, setDateTo] = useState<string>("");
+  const [isExporting, setIsExporting] = useState(false);
+  const pdfRef = useRef<HTMLDivElement>(null);
   const { toast } = useToast();
 
   const { data: payments, isLoading } = useQuery<Payment[]>({
@@ -365,6 +373,10 @@ export default function PaymentsPage() {
 
   const { data: invoices } = useQuery<Invoice[]>({
     queryKey: ["/api/invoices"],
+  });
+
+  const { data: settings } = useQuery<{ key: string; value: string }[]>({
+    queryKey: ["/api/settings"],
   });
 
   const deleteMutation = useMutation({
@@ -389,16 +401,53 @@ export default function PaymentsPage() {
     },
   });
 
+  // Normalise a stored payment date to a yyyy-MM-dd key in the app timezone, so
+  // that filtering matches the date the row actually displays. Invalid dates
+  // return "" and are excluded whenever a date bound is set.
+  const toDateKey = (value: string) => {
+    try {
+      const d = new Date(value);
+      return isNaN(d.getTime()) ? "" : format(d, "yyyy-MM-dd");
+    } catch {
+      return "";
+    }
+  };
+
   const filteredPayments = payments?.filter((payment) => {
     const matchesClient = selectedClient === "all" || payment.clientId === selectedClient;
     const matchesMethod = selectedMethod === "all" || payment.method === selectedMethod;
     const matchesSearch =
       !searchQuery ||
       payment.notes?.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesClient && matchesMethod && matchesSearch;
+
+    const dateKey = toDateKey(payment.date);
+    const matchesDate =
+      (!dateFrom || (!!dateKey && dateKey >= dateFrom)) &&
+      (!dateTo || (!!dateKey && dateKey <= dateTo));
+
+    return matchesClient && matchesMethod && matchesSearch && matchesDate;
   });
 
+  const sortedPayments = useMemo(
+    () =>
+      [...(filteredPayments || [])].sort(
+        (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
+      ),
+    [filteredPayments]
+  );
+
   const totalPayments = filteredPayments?.reduce((sum, p) => sum + p.amount, 0) || 0;
+
+  const hasActiveFilters =
+    !!searchQuery || selectedClient !== "all" || selectedMethod !== "all" || !!dateFrom || !!dateTo;
+
+  const clearFilters = () => {
+    setSearchQuery("");
+    setSelectedClient("all");
+    setSelectedMethod("all");
+    setDateFrom("");
+    setDateTo("");
+  };
 
   const getClientName = (clientId: string) => {
     return clients?.find((c) => c.id === clientId)?.companyName || "Unknown";
@@ -413,6 +462,46 @@ export default function PaymentsPage() {
   const MethodIcon = ({ method }: { method: string }) => {
     const Icon = methodIcons[method] || Wallet;
     return <Icon className="h-4 w-4" />;
+  };
+
+  const agencyName =
+    settings?.find((s) => s.key === "agencyName")?.value || "AdBill Pro";
+
+  const handleExportPdf = async () => {
+    const element = pdfRef.current;
+    if (!element) return;
+
+    const rangePart = dateFrom || dateTo
+      ? `_${dateFrom || "start"}_to_${dateTo || format(new Date(), "yyyy-MM-dd")}`
+      : "";
+    const clientPart =
+      selectedClient !== "all"
+        ? `_${getClientName(selectedClient).replace(/[^a-zA-Z0-9]+/g, "-")}`
+        : "";
+
+    // Declared separately so TS skips excess-property checks on html2pdf's
+    // options type, which omits `pagebreak` (same pattern as invoice-view).
+    const opt = {
+      margin: 0,
+      filename: `payments${clientPart}${rangePart}.pdf`,
+      image: { type: "jpeg" as const, quality: 0.98 },
+      html2canvas: { scale: 2, useCORS: true },
+      jsPDF: { unit: "mm" as const, format: "a4" as const, orientation: "portrait" as const },
+      pagebreak: { mode: ["avoid-all", "css", "legacy"] },
+    };
+
+    setIsExporting(true);
+    try {
+      await html2pdf().set(opt).from(element).save();
+    } catch (error: any) {
+      toast({
+        title: "Export failed",
+        description: error?.message || "Could not generate the PDF.",
+        variant: "destructive",
+      });
+    } finally {
+      setIsExporting(false);
+    }
   };
 
   return (
@@ -497,11 +586,65 @@ export default function PaymentsPage() {
                 </SelectContent>
               </Select>
             </div>
-            <div className="flex items-center justify-end gap-2">
-              <span className="text-sm text-muted-foreground">Total:</span>
-              <span className="font-mono font-semibold text-lg text-chart-2" data-testid="text-total-payments">
-                {formatCurrency(totalPayments)}
-              </span>
+
+            <div className="flex items-end gap-3 flex-wrap">
+              <div className="space-y-1">
+                <label htmlFor="payments-date-from" className="text-xs font-medium">
+                  From
+                </label>
+                <Input
+                  id="payments-date-from"
+                  type="date"
+                  value={dateFrom}
+                  max={dateTo || undefined}
+                  onChange={(e) => setDateFrom(e.target.value)}
+                  className="w-[150px]"
+                  data-testid="filter-date-from"
+                />
+              </div>
+              <div className="space-y-1">
+                <label htmlFor="payments-date-to" className="text-xs font-medium">
+                  To
+                </label>
+                <Input
+                  id="payments-date-to"
+                  type="date"
+                  value={dateTo}
+                  min={dateFrom || undefined}
+                  onChange={(e) => setDateTo(e.target.value)}
+                  className="w-[150px]"
+                  data-testid="filter-date-to"
+                />
+              </div>
+
+              {hasActiveFilters && (
+                <Button
+                  variant="ghost"
+                  onClick={clearFilters}
+                  data-testid="button-clear-filters"
+                >
+                  <X className="h-4 w-4 mr-1.5" />
+                  Clear filters
+                </Button>
+              )}
+
+              <div className="ml-auto flex items-center gap-4">
+                <Button
+                  variant="outline"
+                  onClick={handleExportPdf}
+                  disabled={isExporting || sortedPayments.length === 0}
+                  data-testid="button-export-pdf"
+                >
+                  <FileDown className="h-4 w-4 mr-2" />
+                  {isExporting ? "Exporting…" : "Export PDF"}
+                </Button>
+                <div className="flex items-center gap-2">
+                  <span className="text-sm text-muted-foreground">Total:</span>
+                  <span className="font-mono font-semibold text-lg text-chart-2" data-testid="text-total-payments">
+                    {formatCurrency(totalPayments)}
+                  </span>
+                </div>
+              </div>
             </div>
           </div>
         </CardHeader>
@@ -537,10 +680,7 @@ export default function PaymentsPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredPayments
-                    .sort(
-                      (a, b) => new Date(b.date).getTime() - new Date(a.date).getTime()
-                    )
+                  {sortedPayments
                     .map((payment) => (
                       <TableRow key={payment.id} data-testid={`row-payment-${payment.id}`}>
                         <TableCell className="font-mono text-sm">
@@ -609,11 +749,16 @@ export default function PaymentsPage() {
               <CreditCard className="h-12 w-12 mx-auto text-muted-foreground opacity-50" />
               <h3 className="mt-4 text-lg font-medium">No payments found</h3>
               <p className="text-muted-foreground mt-1">
-                {searchQuery || selectedClient !== "all" || selectedMethod !== "all"
+                {hasActiveFilters
                   ? "Try adjusting your filters"
                   : "Record your first payment to get started"}
               </p>
-              {!searchQuery && selectedClient === "all" && selectedMethod === "all" && (
+              {hasActiveFilters ? (
+                <Button variant="outline" className="mt-4" onClick={clearFilters}>
+                  <X className="h-4 w-4 mr-2" />
+                  Clear filters
+                </Button>
+              ) : (
                 <Button className="mt-4" onClick={() => setDialogOpen(true)}>
                   <Plus className="h-4 w-4 mr-2" />
                   Record Payment
@@ -623,6 +768,30 @@ export default function PaymentsPage() {
           )}
         </CardContent>
       </Card>
+
+      {/* Off-screen source for the PDF export. Kept in the layout (not display:none)
+          so html2canvas can measure it, but positioned outside the viewport. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none"
+        style={{ position: "fixed", left: "-10000px", top: 0 }}
+      >
+        <PaymentsPdfDocument
+          ref={pdfRef}
+          payments={sortedPayments}
+          total={totalPayments}
+          agencyName={agencyName}
+          getClientName={getClientName}
+          getInvoiceNumber={getInvoiceNumber}
+          filters={{
+            dateFrom,
+            dateTo,
+            clientName: selectedClient === "all" ? "All Clients" : getClientName(selectedClient),
+            method: selectedMethod,
+            search: searchQuery,
+          }}
+        />
+      </div>
     </div>
   );
 }

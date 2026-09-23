@@ -21,3 +21,6 @@ test_new_db.ts
 test_original_db.ts
 script/check_db.ts
 script/test_add_client.ts
+
+# Playwright MCP test artifacts
+.playwright-mcp/

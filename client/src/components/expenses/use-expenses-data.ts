@@ -109,6 +109,16 @@ export function useExpensesData() {
         },
     });
 
+    const updateExpenseMutation = useMutation({
+        mutationFn: async ({ id, data }: { id: string; data: any }) =>
+            apiRequest("PUT", `/api/expenses/${id}`, data),
+        onSuccess: () => {
+            queryClient.invalidateQueries({ queryKey: ["/api/expenses"] });
+            queryClient.invalidateQueries({ queryKey: ["/api/accounts"] });
+            toast({ title: "Expense updated successfully" });
+        },
+    });
+
     const deleteAccountMutation = useMutation({
         mutationFn: async (id: string) => apiRequest("DELETE", `/api/accounts/${id}`),
         onSuccess: () => {
@@ -151,7 +161,7 @@ export function useExpensesData() {
         accounts, expenses, transfers, clients,
         loadingAccounts, loadingExpenses, loadingTransfers,
         form, accountForm, transferForm,
-        createExpenseMutation, createAccountMutation, deleteExpenseMutation,
+        createExpenseMutation, updateExpenseMutation, createAccountMutation, deleteExpenseMutation,
         deleteAccountMutation, updateAccountMutation, createTransferMutation,
         editingAccount, setEditingAccount,
         editAccountData, setEditAccountData,

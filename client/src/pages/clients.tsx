@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -26,17 +26,33 @@ import {
   Table,
   TableBody,
   TableCell,
+  TableFooter,
   TableHead,
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
+import { Link } from "wouter";
 import { queryClient, apiRequest } from "@/lib/queryClient";
-import { Plus, Search, Users, Pencil, Trash2, Mail, Phone } from "lucide-react";
-import type { Client, InsertClient } from "@shared/schema";
+import {
+  Plus,
+  Search,
+  Users,
+  Pencil,
+  Trash2,
+  Mail,
+  Phone,
+  ArrowLeftRight,
+  Wallet,
+  FileText,
+  Clock,
+  ArrowDownWideNarrow,
+} from "lucide-react";
+import type { AdCost, Client, InvoiceWithDetails } from "@shared/schema";
 import { clientFormSchema } from "@shared/schema";
 import { z } from "zod";
 import { formatCurrency } from "@/lib/currency";
+import { computeClientDues } from "@/lib/invoice-dues";
 
 type ClientFormData = z.infer<typeof clientFormSchema>;
 
@@ -75,6 +91,7 @@ function ClientForm({
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/clients"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard/metrics"] });
       toast({
         title: isEditing ? "Client updated" : "Client created",
@@ -282,12 +299,54 @@ export default function ClientsPage() {
     queryKey: ["/api/clients"],
   });
 
+  const { data: invoices, isLoading: invoicesLoading } = useQuery<InvoiceWithDetails[]>({
+    queryKey: ["/api/invoices"],
+  });
+
+  const { data: adCosts } = useQuery<AdCost[]>({
+    queryKey: ["/api/ad-costs"],
+  });
+
+  const [sortByDue, setSortByDue] = useState(false);
+  const [onlyWithDue, setOnlyWithDue] = useState(false);
+
+  const dues = useMemo(() => computeClientDues(invoices), [invoices]);
+
+  // Ad spend logged but not yet put on an invoice, per client
+  const unbilledByClient = useMemo(() => {
+    const map = new Map<string, number>();
+    (adCosts || []).forEach((c) => {
+      if (c.invoiced) return;
+      map.set(c.clientId, (map.get(c.clientId) || 0) + Number(c.spendBdt || 0));
+    });
+    return map;
+  }, [adCosts]);
+
+  const getDue = (clientId: string) => dues.get(clientId)?.due || 0;
+
+  const totals = useMemo(() => {
+    let totalDue = 0;
+    let clientsWithDue = 0;
+    let unpaidInvoices = 0;
+    (clients || []).forEach((c) => {
+      const d = dues.get(c.id);
+      if (!d) return;
+      totalDue += d.due;
+      unpaidInvoices += d.unpaidInvoices;
+      if (d.due > 0.009) clientsWithDue += 1;
+    });
+    let totalUnbilled = 0;
+    unbilledByClient.forEach((v) => (totalUnbilled += v));
+    return { totalDue, clientsWithDue, unpaidInvoices, totalUnbilled };
+  }, [clients, dues, unbilledByClient]);
+
   const deleteMutation = useMutation({
     mutationFn: async (id: string) => {
       return apiRequest("DELETE", `/api/clients/${id}`);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/clients"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard/metrics"] });
       toast({
         title: "Client deleted",
@@ -303,12 +362,20 @@ export default function ClientsPage() {
     },
   });
 
-  const filteredClients = clients?.filter(
-    (client) =>
-      client.companyName.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      client.contactPerson?.toLowerCase().includes(searchQuery.toLowerCase()) ||
-      client.email?.toLowerCase().includes(searchQuery.toLowerCase())
-  );
+  const filteredClients = clients
+    ?.filter(
+      (client) =>
+        client.companyName.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        client.contactPerson?.toLowerCase().includes(searchQuery.toLowerCase()) ||
+        client.email?.toLowerCase().includes(searchQuery.toLowerCase())
+    )
+    .filter((client) => !onlyWithDue || getDue(client.id) > 0.009);
+
+  const displayedClients = sortByDue
+    ? [...(filteredClients || [])].sort((a, b) => getDue(b.id) - getDue(a.id))
+    : filteredClients;
+
+  const displayedDueTotal = (displayedClients || []).reduce((sum, c) => sum + getDue(c.id), 0);
 
   const handleEdit = (client: Client) => {
     setEditingClient(client);
@@ -322,7 +389,7 @@ export default function ClientsPage() {
 
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-4 sm:p-6 pb-24 md:pb-6 space-y-4 sm:space-y-6">
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
           <h1 className="text-3xl font-semibold" data-testid="text-page-title">
@@ -357,19 +424,109 @@ export default function ClientsPage() {
         </Dialog>
       </div>
 
+      {/* Dues summary across all clients */}
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4">
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <p className="text-xs sm:text-sm text-muted-foreground">Total Due (All Clients)</p>
+              <Wallet className="h-4 w-4 text-red-500" />
+            </div>
+            {invoicesLoading ? (
+              <Skeleton className="h-7 w-28 mt-2" />
+            ) : (
+              <p className="text-lg sm:text-2xl font-semibold font-mono mt-1 text-red-600 dark:text-red-400" data-testid="text-total-due">
+                {formatCurrency(totals.totalDue)}
+              </p>
+            )}
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <p className="text-xs sm:text-sm text-muted-foreground">Clients With Dues</p>
+              <Users className="h-4 w-4 text-muted-foreground" />
+            </div>
+            <p className="text-lg sm:text-2xl font-semibold mt-1">
+              {totals.clientsWithDue}
+              <span className="text-sm text-muted-foreground font-normal"> / {clients?.length || 0}</span>
+            </p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <p className="text-xs sm:text-sm text-muted-foreground">Unpaid Invoices</p>
+              <FileText className="h-4 w-4 text-muted-foreground" />
+            </div>
+            <p className="text-lg sm:text-2xl font-semibold mt-1">{totals.unpaidInvoices}</p>
+          </CardContent>
+        </Card>
+        <Card>
+          <CardContent className="p-4">
+            <div className="flex items-center justify-between">
+              <p className="text-xs sm:text-sm text-muted-foreground">Unbilled Ad Spend</p>
+              <Clock className="h-4 w-4 text-amber-500" />
+            </div>
+            <p className="text-lg sm:text-2xl font-semibold font-mono mt-1">{formatCurrency(totals.totalUnbilled)}</p>
+            <p className="text-[11px] text-muted-foreground">Logged ad costs not invoiced yet (actual cost)</p>
+          </CardContent>
+        </Card>
+      </div>
+
       <Card>
         <CardHeader className="pb-4">
-          <div className="flex items-center gap-4 flex-wrap">
-            <div className="relative flex-1 min-w-[200px]">
-              <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
-              <Input
-                placeholder="Search clients..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="pl-10"
-                data-testid="input-search-clients"
-              />
+          <div className="flex items-center gap-2 sm:gap-3 flex-wrap">
+            <div className="flex items-center gap-1.5 flex-1 min-w-[220px]">
+              <div className="relative flex-1">
+                <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
+                <Input
+                  id="clients-search-input"
+                  placeholder="Search clients..."
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  className="pl-10"
+                  data-testid="input-search-clients"
+                />
+              </div>
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => document.getElementById("clients-search-input")?.focus()}
+                data-testid="button-search-clients"
+              >
+                <Search className="h-4 w-4 mr-1" />
+                Search
+              </Button>
+              {searchQuery && (
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => setSearchQuery("")}
+                >
+                  Clear
+                </Button>
+              )}
             </div>
+            <Button
+              variant={onlyWithDue ? "default" : "outline"}
+              size="sm"
+              onClick={() => setOnlyWithDue((v) => !v)}
+              aria-pressed={onlyWithDue}
+            >
+              Only with dues
+            </Button>
+            <Button
+              variant={sortByDue ? "default" : "outline"}
+              size="sm"
+              onClick={() => setSortByDue((v) => !v)}
+              aria-pressed={sortByDue}
+            >
+              <ArrowDownWideNarrow className="h-4 w-4 mr-1" />
+              Highest due first
+            </Button>
           </div>
         </CardHeader>
         <CardContent className="p-0">
@@ -385,7 +542,7 @@ export default function ClientsPage() {
                 </div>
               ))}
             </div>
-          ) : filteredClients && filteredClients.length > 0 ? (
+          ) : displayedClients && displayedClients.length > 0 ? (
             <div className="overflow-x-auto">
               <Table>
                 <TableHeader>
@@ -403,12 +560,19 @@ export default function ClientsPage() {
                       VAT
                     </TableHead>
                     <TableHead className="text-xs uppercase tracking-wider text-right">
+                      Total Due
+                    </TableHead>
+                    <TableHead className="text-xs uppercase tracking-wider text-right">
                       Actions
                     </TableHead>
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredClients.map((client) => (
+                  {displayedClients.map((client) => {
+                    const due = dues.get(client.id);
+                    const dueAmount = due?.due || 0;
+                    const unbilled = unbilledByClient.get(client.id) || 0;
+                    return (
                     <TableRow key={client.id} data-testid={`row-client-${client.id}`}>
                       <TableCell>
                         <div>
@@ -445,8 +609,39 @@ export default function ClientsPage() {
                       <TableCell className="text-right font-mono">
                         {client.defaultVatPercent || 0}%
                       </TableCell>
+                      <TableCell className="text-right whitespace-nowrap" data-testid={`text-due-${client.id}`}>
+                        <p
+                          className={`font-mono font-semibold ${
+                            dueAmount > 0.009 ? "text-red-600 dark:text-red-400" : "text-muted-foreground"
+                          }`}
+                        >
+                          {formatCurrency(dueAmount)}
+                        </p>
+                        {due && due.unpaidInvoices > 0 && (
+                          <p className="text-xs text-muted-foreground">
+                            {due.unpaidInvoices} unpaid invoice{due.unpaidInvoices > 1 ? "s" : ""}
+                          </p>
+                        )}
+                        {unbilled > 0 && (
+                          <p className="text-xs text-amber-600 dark:text-amber-400" title="Ad costs logged but not invoiced yet">
+                            + {formatCurrency(unbilled)} unbilled
+                          </p>
+                        )}
+                      </TableCell>
                       <TableCell className="text-right">
                         <div className="flex items-center justify-end gap-1">
+                          <Button
+                            asChild
+                            variant="ghost"
+                            size="icon"
+                            aria-label="View Statement"
+                            title="View Statement & Transactions"
+                            data-testid={`button-statement-client-${client.id}`}
+                          >
+                            <Link href={`/transactions?clientId=${client.id}`}>
+                              <ArrowLeftRight className="h-4 w-4 text-primary" />
+                            </Link>
+                          </Button>
                           <Button
                             variant="ghost"
                             size="icon"
@@ -469,8 +664,20 @@ export default function ClientsPage() {
                         </div>
                       </TableCell>
                     </TableRow>
-                  ))}
+                    );
+                  })}
                 </TableBody>
+                <TableFooter>
+                  <TableRow>
+                    <TableCell colSpan={4} className="text-sm font-medium">
+                      Total due ({displayedClients.length} client{displayedClients.length === 1 ? "" : "s"})
+                    </TableCell>
+                    <TableCell className="text-right font-mono font-bold text-red-600 dark:text-red-400">
+                      {formatCurrency(displayedDueTotal)}
+                    </TableCell>
+                    <TableCell />
+                  </TableRow>
+                </TableFooter>
               </Table>
             </div>
           ) : (

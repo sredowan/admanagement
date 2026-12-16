@@ -47,9 +47,9 @@ export function AccountForm({ form, onSubmit, isPending }: Props) {
                                             </SelectTrigger>
                                         </FormControl>
                                         <SelectContent>
-                                            <SelectItem value="Financial Statement">Financial Statement</SelectItem>
-                                            <SelectItem value="Mobile">Mobile Banking</SelectItem>
-                                            <SelectItem value="Cash">Cash</SelectItem>
+                                            <SelectItem value="Financial Statement">Bank Account (Financial Statement)</SelectItem>
+                                            <SelectItem value="Mobile">Mobile Banking (bKash/Nagad)</SelectItem>
+                                            <SelectItem value="Cash">Cash in Hand</SelectItem>
                                         </SelectContent>
                                     </Select>
                                     <FormMessage />

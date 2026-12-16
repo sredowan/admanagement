@@ -103,6 +103,15 @@ export async function registerRoutes(
 
   app.post("/api/ad-costs", async (req, res) => {
     try {
+      if (Array.isArray(req.body?.entries)) {
+        const parsedEntries = z.array(insertAdCostSchema).min(1, "At least one entry is required").parse(req.body.entries);
+        const created = [];
+        for (const entry of parsedEntries) {
+          const item = await storage.createAdCost(entry);
+          created.push(item);
+        }
+        return res.status(201).json({ entries: created, count: created.length });
+      }
       const data = insertAdCostSchema.parse(req.body);
       const adCost = await storage.createAdCost(data);
       res.status(201).json(adCost);
@@ -113,6 +122,29 @@ export async function registerRoutes(
       res.status(500).json({ error: error.message });
     }
   });
+
+  const updateAdCostHandler = async (req: any, res: any) => {
+    try {
+      const existing = await storage.getAdCost(req.params.id);
+      if (!existing) {
+        return res.status(404).json({ error: "Ad cost not found" });
+      }
+      if (existing.invoiced) {
+        return res.status(400).json({ error: "Cannot edit an invoiced ad cost" });
+      }
+      const data = insertAdCostSchema.partial().parse(req.body);
+      const updated = await storage.updateAdCost(req.params.id, data);
+      res.json(updated);
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: error.message });
+    }
+  };
+
+  app.patch("/api/ad-costs/:id", updateAdCostHandler);
+  app.put("/api/ad-costs/:id", updateAdCostHandler);
 
   app.delete("/api/ad-costs/:id", async (req, res) => {
     try {
@@ -165,7 +197,7 @@ export async function registerRoutes(
 
   app.post("/api/invoices", async (req, res) => {
     try {
-      const { invoice: invoiceData, items, adCostIds } = req.body;
+      const { invoice: invoiceData, items, adCostIds, previousInvoiceId } = req.body;
       console.log("Creating invoice with data:", invoiceData);
       console.log("Items received:", items);
 
@@ -173,6 +205,7 @@ export async function registerRoutes(
       const invoice = await storage.createInvoice(parsedInvoice);
 
       let subtotal = 0;
+      let newChargesSubtotal = 0;
       let totalAdSpend = 0;
 
       for (const item of items) {
@@ -188,21 +221,25 @@ export async function registerRoutes(
         };
         await storage.createInvoiceItem(itemData);
         subtotal += item.amount;
+        if (item.itemType !== 'PreviousDue') {
+          newChargesSubtotal += item.amount;
+        }
         if (item.itemType === 'AdCost') {
           totalAdSpend += (item.actualCost || 0);
         }
       }
 
-      console.log("Calculated subtotal:", subtotal);
+      console.log("Calculated subtotal:", subtotal, "newChargesSubtotal:", newChargesSubtotal);
 
-      for (const adCostId of adCostIds) {
+      for (const adCostId of (adCostIds || [])) {
         await storage.updateAdCost(adCostId, {
           invoiced: true,
           invoiceId: invoice.id,
         });
       }
 
-      const vatAmount = subtotal * (invoice.vatPercent / 100);
+      // VAT applies only to new charges (not to previously taxed dues)
+      const vatAmount = newChargesSubtotal * (invoice.vatPercent / 100);
       let totalAmount = subtotal + vatAmount;
 
       if (invoice.includeBkashFee) {
@@ -220,6 +257,26 @@ export async function registerRoutes(
         totalAmount,
         dueAmount,
       });
+
+      // If previous invoice was rolled into this one, mark previous invoice's due as cleared
+      const hasPreviousDue = items.some((it: any) => it.itemType === 'PreviousDue');
+      if (previousInvoiceId && hasPreviousDue) {
+        try {
+          const prevInv = await storage.getInvoice(previousInvoiceId);
+          if (prevInv) {
+            const updatedNotes = prevInv.notes
+              ? `${prevInv.notes}\n[Due balance rolled forward into invoice ${invoice.invoiceNumber}]`
+              : `Due balance rolled forward into invoice ${invoice.invoiceNumber}`;
+            await storage.updateInvoice(previousInvoiceId, {
+              dueAmount: 0,
+              status: "Paid",
+              notes: updatedNotes,
+            });
+          }
+        } catch (prevErr) {
+          console.error("Error updating rolled-forward previous invoice:", prevErr);
+        }
+      }
 
       res.status(201).json(updatedInvoice);
     } catch (error: any) {
@@ -264,6 +321,7 @@ export async function registerRoutes(
 
         // 4. Recalculate Totals
         let subtotal = 0;
+        let newChargesSubtotal = 0;
         let totalAdSpend = 0;
 
         for (const item of items) {
@@ -279,12 +337,18 @@ export async function registerRoutes(
 
           await storage.createInvoiceItem(itemData);
           subtotal += item.amount;
+          if (item.itemType !== 'PreviousDue') {
+            newChargesSubtotal += item.amount;
+          }
           if (item.itemType === 'AdCost') {
             totalAdSpend += (item.actualCost || 0);
           }
         }
 
-        const vatAmount = subtotal * (invoice.vatPercent / 100);
+        // VAT applies only to new charges (not to previously taxed dues),
+        // matching POST /api/invoices. Taxing `subtotal` here re-taxed any
+        // rolled-forward due every time the invoice was saved.
+        const vatAmount = newChargesSubtotal * (invoice.vatPercent / 100);
         let totalAmount = subtotal + vatAmount;
 
         if (invoice.includeBkashFee) {
@@ -293,17 +357,30 @@ export async function registerRoutes(
           totalAmount += bkashFee;
         }
 
-        // Calculate Paid Amount to update Balance Due
+        // Calculate Paid Amount to update Balance Due & Status
         const payments = await storage.getPaymentsByInvoice(id);
         const paidAmount = payments.reduce((sum, p) => sum + p.amount, 0);
-        const dueAmount = totalAmount - paidAmount;
+        let dueAmount = Math.max(0, totalAmount - paidAmount);
+
+        let nextStatus = invoiceData.status || invoice.status || "Pending";
+        if (nextStatus !== "Draft") {
+          if (totalAmount > 0 && paidAmount >= totalAmount - 0.009) {
+            nextStatus = "Paid";
+            dueAmount = 0;
+          } else if (paidAmount > 0.009) {
+            nextStatus = "Partial";
+          } else if (nextStatus === "Paid" || nextStatus === "Partial") {
+            nextStatus = "Pending";
+          }
+        }
 
         const updatedInvoice = await storage.updateInvoice(id, {
           subtotal,
           vatAmount,
           totalAmount,
           dueAmount,
-          paidAmount // Ensure this is accurate
+          paidAmount,
+          status: nextStatus,
         });
 
         return res.json(updatedInvoice);
@@ -499,6 +576,22 @@ export async function registerRoutes(
       const data = insertExpenseSchema.parse(req.body);
       const expense = await storage.createExpense(data);
       res.status(201).json(expense);
+    } catch (error: any) {
+      if (error instanceof z.ZodError) {
+        return res.status(400).json({ error: error.errors });
+      }
+      res.status(500).json({ error: error.message });
+    }
+  });
+
+  app.put("/api/expenses/:id", async (req, res) => {
+    try {
+      const data = insertExpenseSchema.partial().parse(req.body);
+      const updated = await storage.updateExpense(req.params.id, data);
+      if (!updated) {
+        return res.status(404).json({ error: "Expense not found" });
+      }
+      res.json(updated);
     } catch (error: any) {
       if (error instanceof z.ZodError) {
         return res.status(400).json({ error: error.errors });

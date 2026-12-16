@@ -74,6 +74,7 @@ export interface IStorage {
 
     getExpenses(): Promise<Expense[]>;
     createExpense(expense: InsertExpense): Promise<Expense>;
+    updateExpense(id: string, expense: Partial<InsertExpense>): Promise<Expense | undefined>;
     deleteExpense(id: string): Promise<boolean>;
 
     getTransfers(): Promise<Transfer[]>;
@@ -401,7 +402,20 @@ export class MySQLStorage implements IStorage {
 
         const totalBilled = allInvoices.reduce((sum, i) => sum + i.totalAmount, 0);
         const totalReceived = allPayments.reduce((sum, p) => sum + p.amount, 0);
-        const totalOutstanding = allInvoices.reduce((sum, i) => sum + i.dueAmount, 0);
+
+        // Find latest invoice per client to accurately represent outstanding dues without rollover duplicates
+        const latestInvoiceByClient = new Map<string, InvoiceWithDetails>();
+        for (const inv of allInvoices) {
+            const current = latestInvoiceByClient.get(inv.clientId);
+            if (!current || inv.invoiceDate > current.invoiceDate || (inv.invoiceDate === current.invoiceDate && inv.id > current.id)) {
+                latestInvoiceByClient.set(inv.clientId, inv);
+            }
+        }
+        let totalOutstanding = 0;
+        latestInvoiceByClient.forEach((inv) => {
+            totalOutstanding += Number(inv.dueAmount || 0);
+        });
+
         const totalAgencyExpenses = allExpenses.reduce((sum, e) => sum + Number(e.amount), 0);
 
         let totalRealizedProfit = 0;
@@ -501,6 +515,28 @@ export class MySQLStorage implements IStorage {
         await this.updateAccountBalance(insertExpense.accountId, -insertExpense.amount);
 
         return newExpense;
+    }
+
+    async updateExpense(id: string, data: Partial<InsertExpense>): Promise<Expense | undefined> {
+        const [oldExpense] = await db.select().from(expenses).where(eq(expenses.id, id));
+        if (!oldExpense) return undefined;
+
+        const newAmount = data.amount !== undefined ? data.amount : oldExpense.amount;
+        const newAccountId = data.accountId !== undefined ? data.accountId : oldExpense.accountId;
+
+        if (newAccountId !== oldExpense.accountId) {
+            // Refund old account
+            await this.updateAccountBalance(oldExpense.accountId, oldExpense.amount);
+            // Deduct from new account
+            await this.updateAccountBalance(newAccountId, -newAmount);
+        } else if (newAmount !== oldExpense.amount) {
+            const diff = newAmount - oldExpense.amount;
+            await this.updateAccountBalance(oldExpense.accountId, -diff);
+        }
+
+        await db.update(expenses).set(data).where(eq(expenses.id, id));
+        const [updated] = await db.select().from(expenses).where(eq(expenses.id, id));
+        return updated;
     }
 
     async getTransfers(): Promise<Transfer[]> {

@@ -30,6 +30,7 @@ import {
 import type { Client, Invoice, AdCost, Payment, InvoiceWithDetails, Expense } from "@shared/schema";
 import { cn } from "@/lib/utils";
 import { formatCurrency, formatPercent } from "@/lib/currency";
+import { SearchableClientSelect } from "@/components/searchable-client-select";
 import {
     Loader2,
     Printer,
@@ -286,7 +287,7 @@ export default function ReportsPage() {
     }
 
     return (
-        <div className="p-6 space-y-8">
+        <div className="p-4 sm:p-6 pb-24 md:pb-6 space-y-6 sm:space-y-8">
             {/* Header & Controls */}
             <div className="flex flex-col md:flex-row justify-between items-start md:items-center gap-4 print:hidden">
                 <div>
@@ -314,17 +315,15 @@ export default function ReportsPage() {
                     </div>
                     <div className="space-y-1">
                         <label className="text-xs font-medium">Client</label>
-                        <Select value={selectedClientId} onValueChange={setSelectedClientId}>
-                            <SelectTrigger className="w-[180px]">
-                                <SelectValue placeholder="All Clients" />
-                            </SelectTrigger>
-                            <SelectContent>
-                                <SelectItem value="all">All Clients</SelectItem>
-                                {clients?.map(c => (
-                                    <SelectItem key={c.id} value={c.id}>{c.companyName}</SelectItem>
-                                ))}
-                            </SelectContent>
-                        </Select>
+                        <SearchableClientSelect
+                            clients={clients}
+                            value={selectedClientId}
+                            onValueChange={setSelectedClientId}
+                            includeAllOption
+                            allOptionLabel="All Clients"
+                            allOptionValue="all"
+                            className="w-[200px]"
+                        />
                     </div>
                     <Button variant="outline" onClick={() => window.print()}>
                         <Printer className="mr-2 h-4 w-4" /> Print Report

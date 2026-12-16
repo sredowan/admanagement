@@ -13,9 +13,11 @@ import InvoiceCreatePage from "@/pages/invoice-create";
 import InvoiceEditPage from "@/pages/invoice-edit";
 import InvoiceViewPage from "@/pages/invoice-view";
 import PaymentsPage from "@/pages/payments";
+import TransactionsPage from "@/pages/transactions";
 import SettingsPage from "@/pages/settings";
 import ReportsPage from "@/pages/reports"; // Import report page
 import ExpensesPage from "@/pages/expenses";
+import AccountingPage from "@/pages/accounting";
 
 function Router() {
   return (
@@ -28,7 +30,9 @@ function Router() {
       <Route path="/invoices/:id/edit" component={InvoiceEditPage} />
       <Route path="/invoices/:id" component={InvoiceViewPage} />
       <Route path="/payments" component={PaymentsPage} />
-      <Route path="/accounting" component={ExpensesPage} />
+      <Route path="/transactions" component={TransactionsPage} />
+      <Route path="/expenses" component={ExpensesPage} />
+      <Route path="/accounting" component={AccountingPage} />
       <Route path="/reports" component={ReportsPage} /> {/* Route added */}
       <Route path="/settings" component={SettingsPage} />
       <Route component={NotFound} />
@@ -36,11 +40,20 @@ function Router() {
   );
 }
 
-import { useEffect } from "react";
+import { useState, useEffect } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { setTimezone } from "@/lib/date";
+import {
+  MobileHeader,
+  MobileBottomNav,
+  MobileQuickActionsSheet,
+  MobileNavDrawer,
+} from "@/components/mobile-nav";
 
 function App() {
+  const [quickActionsOpen, setQuickActionsOpen] = useState(false);
+  const [menuDrawerOpen, setMenuDrawerOpen] = useState(false);
+
   const sidebarStyle = {
     "--sidebar-width": "16rem",
     "--sidebar-width-icon": "3rem",
@@ -63,15 +76,43 @@ function App() {
     <TooltipProvider>
       <SidebarProvider style={sidebarStyle as React.CSSProperties}>
         <div className="flex h-screen w-full">
-          <AppSidebar />
-          <div className="flex flex-col flex-1 overflow-hidden">
-            <header className="flex items-center justify-between gap-2 px-4 py-2 border-b bg-background z-50">
+          {/* Desktop Sidebar (hidden on mobile) */}
+          <div className="hidden md:block">
+            <AppSidebar />
+          </div>
+
+          <div className="flex flex-col flex-1 overflow-hidden relative">
+            {/* Desktop Top Header (hidden on mobile) */}
+            <header className="hidden md:flex items-center justify-between gap-2 px-4 py-2 border-b bg-background z-30">
               <SidebarTrigger />
               <ThemeToggle />
             </header>
-            <main className="flex-1 overflow-auto bg-background">
+
+            {/* Native Mobile Top App Bar (visible on mobile only) */}
+            <MobileHeader onOpenMenu={() => setMenuDrawerOpen(true)} />
+
+            {/* Main Application Content Container */}
+            <main className="flex-1 overflow-auto bg-background pb-20 md:pb-0">
               <Router />
             </main>
+
+            {/* Native Mobile Bottom Navigation Bar (visible on mobile only) */}
+            <MobileBottomNav
+              onOpenQuickActions={() => setQuickActionsOpen(true)}
+              onOpenMenu={() => setMenuDrawerOpen(true)}
+            />
+
+            {/* Native Mobile Quick Actions Bottom Sheet */}
+            <MobileQuickActionsSheet
+              open={quickActionsOpen}
+              onOpenChange={setQuickActionsOpen}
+            />
+
+            {/* Native Mobile Navigation Drawer */}
+            <MobileNavDrawer
+              open={menuDrawerOpen}
+              onOpenChange={setMenuDrawerOpen}
+            />
           </div>
         </div>
       </SidebarProvider>
@@ -81,3 +122,4 @@ function App() {
 }
 
 export default App;
+

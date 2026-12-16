@@ -6,7 +6,7 @@ header('Content-Type: application/json');
 $database = new Database();
 $db = $database->getConnection();
 
-$method = $_SERVER['REQUEST_METHOD'];
+$method = get_request_method();
 
 function generate_uuid() {
     return sprintf('%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
@@ -65,13 +65,7 @@ switch ($method) {
         
     case 'PATCH': // React Query often sends PATCH for partial updates
     case 'PUT':
-         $id = $_GET['id'] ?? null;
-         // Handle URL segment ID if passed via rewrite, else query
-         if (!$id) {
-             // Fallback for some routers
-             $pathInfo = explode('/', trim($_SERVER['PATH_INFO'] ?? '', '/'));
-             $id = end($pathInfo);
-         }
+         $id = get_request_id('accounts');
 
          if (!$id || strlen($id) < 30) { // Basic UUID check
              http_response_code(400);
@@ -104,12 +98,7 @@ switch ($method) {
         break;
         
     case 'DELETE':
-        $id = $_GET['id'] ?? null;
-        if (!$id) {
-             // Fallback
-             $pathInfo = explode('/', trim($_SERVER['PATH_INFO'] ?? '', '/'));
-             $id = end($pathInfo);
-        }
+        $id = get_request_id('accounts');
         
         if (!$id) {
             http_response_code(400);

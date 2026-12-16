@@ -1,4 +1,4 @@
-         import { useState, useMemo } from "react";
+         import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useLocation } from "wouter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -32,6 +32,11 @@ import {
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
+import { useAppSettings } from "@/lib/settings";
+import { useInvoiceItemTypes } from "@/lib/invoice-item-types";
+import { ManageItemTypesDialog } from "@/components/invoices/manage-item-types-dialog";
+import { SearchableClientSelect } from "@/components/searchable-client-select";
+import { computeClientDues } from "@/lib/invoice-dues";
 import {
   ArrowLeft,
   CalendarIcon,
@@ -39,8 +44,11 @@ import {
   Trash2,
   Calculator,
   FileText,
+  AlertCircle,
+  CheckCircle2,
+  Tag,
 } from "lucide-react";
-import type { Client, AdCost, InsertInvoice, InsertInvoiceItem } from "@shared/schema";
+import type { Client, AdCost, InsertInvoice, InsertInvoiceItem, InvoiceWithDetails } from "@shared/schema";
 import { platforms, itemTypes } from "@shared/schema";
 import { format } from "@/lib/date";
 import { subDays, startOfMonth, endOfMonth } from "date-fns";
@@ -81,8 +89,22 @@ export default function InvoiceCreatePage() {
   const [includeBkashFee, setIncludeBkashFee] = useState(true);
   const [markupPercent, setMarkupPercent] = useState(20);
   const [vatPercent, setVatPercent] = useState(0);
+  const [includePreviousDue, setIncludePreviousDue] = useState<boolean>(true);
+  const [previousDueAmount, setPreviousDueAmount] = useState<number>(0);
 
   const [datePickerOpen, setDatePickerOpen] = useState<string | null>(null);
+
+  // Pre-fill rates/fees from Settings → New Invoice Defaults (once, when loaded)
+  const appSettings = useAppSettings();
+  const [settingsDefaultsApplied, setSettingsDefaultsApplied] = useState(false);
+  useEffect(() => {
+    if (!appSettings.data || settingsDefaultsApplied) return;
+    setFbDollarRate(appSettings.getNumber("defaultFbDollarRate"));
+    setSupplierDollarRate(appSettings.getNumber("defaultSupplierDollarRate"));
+    setBkashFeePercent(appSettings.getNumber("defaultBkashFeePercent"));
+    setIncludeBkashFee(appSettings.getBool("defaultIncludeBkashFee"));
+    setSettingsDefaultsApplied(true);
+  }, [appSettings.data, settingsDefaultsApplied]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const { data: clients } = useQuery<Client[]>({
     queryKey: ["/api/clients"],
@@ -92,7 +114,34 @@ export default function InvoiceCreatePage() {
     queryKey: ["/api/ad-costs"],
   });
 
+  const { data: allInvoices } = useQuery<InvoiceWithDetails[]>({
+    queryKey: ["/api/invoices"],
+  });
+
+  const clientDuesMap = useMemo(() => computeClientDues(allInvoices), [allInvoices]);
+  const {
+    itemTypesList,
+    customTypes,
+    getTypeMeta,
+    addItemType,
+    deleteItemType,
+    isAdding: isAddingType,
+    isDeleting: isDeletingType,
+  } = useInvoiceItemTypes(allInvoices);
+  const [manageTypesOpen, setManageTypesOpen] = useState(false);
+  const [pendingTypeTargetItemId, setPendingTypeTargetItemId] = useState<string | null>(null);
+
   const selectedClient = clients?.find((c) => c.id === selectedClientId);
+
+  const clientInvoices = useMemo(() => {
+    if (!allInvoices || !selectedClientId) return [];
+    return allInvoices
+      .filter((inv) => inv.clientId === selectedClientId)
+      .sort((a, b) => b.invoiceDate.localeCompare(a.invoiceDate));
+  }, [allInvoices, selectedClientId]);
+
+  const latestInvoice = clientInvoices[0] || null;
+  const clientPreviousDue = latestInvoice ? Number(latestInvoice.dueAmount || 0) : 0;
 
   // DEBUGGING: Capture why costs are being filtered
   const debugInfo = useMemo(() => {
@@ -149,22 +198,28 @@ export default function InvoiceCreatePage() {
 
   const selectedAdCosts = availableAdCosts.filter((c) => selectedAdCostIds.has(c.id));
   const totalAdSpend = selectedAdCosts.reduce((sum, c) => sum + c.spendBdt, 0);
+
+  const nonPreviousDueItems = additionalItems.filter((i) => i.itemType !== "PreviousDue");
+  const previousDueItems = additionalItems.filter((i) => i.itemType === "PreviousDue");
+
+  const totalNewAdditionalAmount = nonPreviousDueItems.reduce((sum, item) => sum + item.amount, 0);
+  const totalPreviousDueAmount = previousDueItems.reduce((sum, item) => sum + item.amount, 0);
   const totalAdditionalItems = additionalItems.reduce((sum, item) => sum + item.amount, 0);
   const totalAdditionalActualCost = additionalItems.reduce((sum, item) => sum + (item.actualCost || 0), 0);
 
   const adCostWithMarkup = totalAdSpend * (1 + markupPercent / 100);
-  const subtotal = adCostWithMarkup + totalAdditionalItems;
-  const vatAmount = subtotal * (vatPercent / 100);
+  // VAT applies only to new charges (not to previously taxed dues!)
+  const newChargesSubtotal = adCostWithMarkup + totalNewAdditionalAmount;
+  const vatAmount = newChargesSubtotal * (vatPercent / 100);
+  const subtotal = newChargesSubtotal + totalPreviousDueAmount;
   const bkashFee = includeBkashFee ? subtotal * (bkashFeePercent / 100) : 0;
   const totalAmount = subtotal + vatAmount + (includeBkashFee ? bkashFee : 0);
 
   const usdSpend = totalAdSpend / fbDollarRate;
   const supplierPayment = usdSpend * supplierDollarRate;
 
-  // Profit = Total Invoiced - (Total Out to Ad Supplier + Total Out to Other Vendors + Non-Reimbursable Fees)
-  // Assuming Customer Pays Fees: We include fee in invoice, so we get paid back.
-  // Net Profit = (PaymentFromClient) - (PmtToFB/Supplier) - (PmtToVendors/Staff) - (bKashFeeCost)
-  const netProfit = totalAmount - supplierPayment - totalAdditionalActualCost - bkashFee;
+  // Profit excludes carried-forward previous dues
+  const netProfit = (totalAmount - totalPreviousDueAmount) - supplierPayment - totalAdditionalActualCost - bkashFee;
 
   const handleClientChange = (clientId: string) => {
     setSelectedClientId(clientId);
@@ -173,6 +228,55 @@ export default function InvoiceCreatePage() {
     if (client) {
       setMarkupPercent(client.defaultMarkupPercent);
       setVatPercent(client.defaultVatPercent || 0);
+    }
+
+    const clientInvs = (allInvoices || [])
+      .filter((inv) => inv.clientId === clientId)
+      .sort((a, b) => b.invoiceDate.localeCompare(a.invoiceDate));
+    const latest = clientInvs[0];
+    const prevDue = latest ? Number(latest.dueAmount || 0) : 0;
+    setPreviousDueAmount(prevDue);
+
+    if (prevDue > 0) {
+      setIncludePreviousDue(true);
+      setAdditionalItems((current) => {
+        const withoutOld = current.filter((it) => it.itemType !== "PreviousDue");
+        return [
+          ...withoutOld,
+          {
+            id: crypto.randomUUID(),
+            itemType: "PreviousDue",
+            description: `Previous Due Balance (${latest.invoiceNumber})`,
+            amount: prevDue,
+            actualCost: 0,
+          },
+        ];
+      });
+    } else {
+      setIncludePreviousDue(false);
+      setAdditionalItems((current) => current.filter((it) => it.itemType !== "PreviousDue"));
+    }
+  };
+
+  const toggleIncludePreviousDue = (checked: boolean) => {
+    setIncludePreviousDue(checked);
+    if (checked) {
+      setAdditionalItems((current) => {
+        const hasIt = current.some((it) => it.itemType === "PreviousDue");
+        if (hasIt) return current;
+        return [
+          ...current,
+          {
+            id: crypto.randomUUID(),
+            itemType: "PreviousDue",
+            description: latestInvoice ? `Previous Due Balance (${latestInvoice.invoiceNumber})` : "Previous Due Balance",
+            amount: previousDueAmount,
+            actualCost: 0,
+          },
+        ];
+      });
+    } else {
+      setAdditionalItems((current) => current.filter((it) => it.itemType !== "PreviousDue"));
     }
   };
 
@@ -202,23 +306,30 @@ export default function InvoiceCreatePage() {
   };
 
   const updateAdditionalItem = (id: string, field: keyof AdditionalItem, value: any) => {
+    if (field === "itemType" && value === "__add_new_type__") {
+      setPendingTypeTargetItemId(id);
+      setManageTypesOpen(true);
+      return;
+    }
+
     setAdditionalItems(
       additionalItems.map((item) => {
         if (item.id === id) {
           const updated = { ...item, [field]: value };
-          // Smart Defaults Logic
-          if (field === 'itemType') {
-            if (value === 'Salary') {
-              updated.actualCost = 0; // Salary is usually pure profit (unless you outsource)
-            } else {
-              // For bills/misc, assume cost = amount (no profit) initially
-              updated.actualCost = updated.amount;
+          if (field === "itemType") {
+            const meta = getTypeMeta(value);
+            if (meta?.defaultAmount && updated.amount === 0) {
+              updated.amount = meta.defaultAmount;
             }
+            const costMode = meta?.costMode ?? (value === "Salary" || value === "PreviousDue" ? "zero" : "match");
+            updated.actualCost = costMode === "zero" ? 0 : updated.amount;
           }
-          // If amount changes and it's NOT salary, update cost to match (convenience)
-          // Only if they haven't manually decoupled them? simpler to just leave it manual or sync for non-salary
-          if (field === 'amount' && item.itemType !== 'Salary' && item.actualCost === item.amount) {
-            updated.actualCost = value;
+          if (field === "amount") {
+            const meta = getTypeMeta(item.itemType);
+            const costMode = meta?.costMode ?? (item.itemType === "Salary" || item.itemType === "PreviousDue" ? "zero" : "match");
+            if (costMode === "match" && item.actualCost === item.amount) {
+              updated.actualCost = value;
+            }
           }
 
           return updated;
@@ -229,12 +340,17 @@ export default function InvoiceCreatePage() {
   };
 
   const removeAdditionalItem = (id: string) => {
+    const itemToRemove = additionalItems.find((item) => item.id === id);
+    if (itemToRemove?.itemType === "PreviousDue") {
+      setIncludePreviousDue(false);
+    }
     setAdditionalItems(additionalItems.filter((item) => item.id !== id));
   };
 
   const createMutation = useMutation({
     mutationFn: async () => {
-      const invoiceNumber = `INV-${format(new Date(), "yyyyMMdd")}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`;
+      const prefix = (appSettings.get("invoicePrefix") || "INV").replace(/\s+/g, "");
+      const invoiceNumber = `${prefix}-${format(new Date(), "yyyyMMdd")}-${Math.random().toString(36).substr(2, 4).toUpperCase()}`;
 
       const invoiceData: InsertInvoice = {
         invoiceNumber,
@@ -284,11 +400,13 @@ export default function InvoiceCreatePage() {
         invoice: invoiceData,
         items,
         adCostIds: Array.from(selectedAdCostIds),
+        previousInvoiceId: latestInvoice?.id || null,
       });
     },
     onSuccess: (data: any) => {
       queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
       queryClient.invalidateQueries({ queryKey: ["/api/ad-costs"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard/metrics"] });
       toast({
         title: "Invoice created",
@@ -342,18 +460,14 @@ export default function InvoiceCreatePage() {
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                 <div className="space-y-2">
                   <Label>Client *</Label>
-                  <Select value={selectedClientId} onValueChange={handleClientChange}>
-                    <SelectTrigger data-testid="select-client">
-                      <SelectValue placeholder="Select a client" />
-                    </SelectTrigger>
-                    <SelectContent>
-                      {clients?.map((client) => (
-                        <SelectItem key={client.id} value={client.id}>
-                          {client.companyName}
-                        </SelectItem>
-                      ))}
-                    </SelectContent>
-                  </Select>
+                  <SearchableClientSelect
+                    clients={clients}
+                    value={selectedClientId}
+                    onValueChange={handleClientChange}
+                    placeholder="Select a client"
+                    duesMap={clientDuesMap}
+                    data-testid="select-client"
+                  />
                 </div>
 
                 <div className="space-y-2">
@@ -387,6 +501,60 @@ export default function InvoiceCreatePage() {
                     </PopoverContent>
                   </Popover>
                 </div>
+
+                {selectedClientId && (
+                  <div
+                    className={cn(
+                      "col-span-full p-3.5 rounded-lg border flex items-center justify-between gap-3 flex-wrap",
+                      clientPreviousDue > 0
+                        ? "bg-amber-500/10 border-amber-500/30 text-amber-950 dark:text-amber-200"
+                        : "bg-emerald-500/10 border-emerald-500/30 text-emerald-950 dark:text-emerald-200"
+                    )}
+                  >
+                    <div className="flex items-center gap-2.5">
+                      {clientPreviousDue > 0 ? (
+                        <AlertCircle className="h-5 w-5 text-amber-600 dark:text-amber-400 shrink-0" />
+                      ) : (
+                        <CheckCircle2 className="h-5 w-5 text-emerald-600 dark:text-emerald-400 shrink-0" />
+                      )}
+                      <div>
+                        <div className="text-sm font-semibold">
+                          {clientPreviousDue > 0 ? (
+                            <>
+                              Previous Outstanding Due:{" "}
+                              <span className="font-mono font-bold text-base text-rose-600 dark:text-rose-400">
+                                {formatCurrency(clientPreviousDue)}
+                              </span>
+                            </>
+                          ) : (
+                            <>All previous dues are cleared (৳0 Due)</>
+                          )}
+                        </div>
+                        {latestInvoice && (
+                          <div className="text-xs text-muted-foreground mt-0.5">
+                            From latest invoice {latestInvoice.invoiceNumber} ({format(new Date(latestInvoice.invoiceDate), "MMM d, yyyy")})
+                          </div>
+                        )}
+                      </div>
+                    </div>
+
+                    {clientPreviousDue > 0 && (
+                      <div className="flex items-center space-x-2 bg-background/80 px-3 py-1.5 rounded-md border shadow-xs">
+                        <Checkbox
+                          id="includePreviousDue"
+                          checked={includePreviousDue}
+                          onCheckedChange={(checked) => toggleIncludePreviousDue(!!checked)}
+                        />
+                        <label
+                          htmlFor="includePreviousDue"
+                          className="text-xs font-medium cursor-pointer"
+                        >
+                          Include Previous Due in this Invoice
+                        </label>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
 
               <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
@@ -571,34 +739,54 @@ export default function InvoiceCreatePage() {
           </Card>
 
           <Card>
-            <CardHeader className="flex flex-row items-center justify-between gap-2">
+            <CardHeader className="flex flex-row items-center justify-between gap-2 flex-wrap">
               <CardTitle className="text-lg">Additional Items</CardTitle>
-              <Button variant="outline" size="sm" onClick={addAdditionalItem}>
-                <Plus className="h-4 w-4 mr-1" />
-                Add Item
-              </Button>
+              <div className="flex items-center gap-2">
+                <Button
+                  type="button"
+                  variant="ghost"
+                  size="sm"
+                  onClick={() => {
+                    setPendingTypeTargetItemId(null);
+                    setManageTypesOpen(true);
+                  }}
+                  data-testid="button-manage-invoice-item-types"
+                >
+                  <Tag className="h-4 w-4 mr-1" />
+                  Manage / + New Type
+                </Button>
+                <Button type="button" variant="outline" size="sm" onClick={addAdditionalItem}>
+                  <Plus className="h-4 w-4 mr-1" />
+                  Add Item
+                </Button>
+              </div>
             </CardHeader>
             <CardContent>
               {additionalItems.length === 0 ? (
                 <div className="text-center py-6 text-muted-foreground">
-                  Add salary, adjustments, or other charges
+                  Add salary, service charges, adjustments, or custom item types
                 </div>
               ) : (
                 <div className="space-y-3">
                   {additionalItems.map((item) => (
-                    <div key={item.id} className="flex items-start gap-3">
+                    <div key={item.id} className="flex items-start gap-3 flex-wrap sm:flex-nowrap">
                       <Select
                         value={item.itemType}
                         onValueChange={(v) => updateAdditionalItem(item.id, "itemType", v)}
                       >
-                        <SelectTrigger className="w-[140px]">
+                        <SelectTrigger className="w-[155px]">
                           <SelectValue />
                         </SelectTrigger>
                         <SelectContent>
-                          <SelectItem value="Salary">Salary</SelectItem>
-                          <SelectItem value="Adjustment">Adjustment</SelectItem>
-                          <SelectItem value="PreviousDue">Previous Due</SelectItem>
-                          <SelectItem value="Misc">Misc</SelectItem>
+                          {itemTypesList.map((t) => (
+                            <SelectItem key={t.value} value={t.value}>
+                              {t.label}
+                            </SelectItem>
+                          ))}
+                          <Separator className="my-1" />
+                          <SelectItem value="__add_new_type__" className="text-primary font-medium">
+                            + Add New Item Type...
+                          </SelectItem>
                         </SelectContent>
                       </Select>
                       <Input
@@ -791,8 +979,14 @@ export default function InvoiceCreatePage() {
               </div>
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">Additional Items</span>
-                <span className="font-mono">{formatCurrency(totalAdditionalItems)}</span>
+                <span className="font-mono">{formatCurrency(totalNewAdditionalAmount)}</span>
               </div>
+              {totalPreviousDueAmount > 0 && (
+                <div className="flex justify-between text-sm text-amber-600 dark:text-amber-400 font-medium">
+                  <span>Previous Due Added</span>
+                  <span className="font-mono">+{formatCurrency(totalPreviousDueAmount)}</span>
+                </div>
+              )}
               <Separator />
               <div className="flex justify-between text-sm">
                 <span className="text-muted-foreground">Subtotal</span>
@@ -863,20 +1057,40 @@ export default function InvoiceCreatePage() {
             <FileText className="h-4 w-4 mr-2" />
             {createMutation.isPending ? "Creating..." : "Create Invoice"}
           </Button>
-
-          {/* DEBUG SECTION - Remove after fixing */}
-          <Card className="border-red-200 bg-red-50 dark:bg-red-900/10">
-            <CardHeader>
-              <CardTitle className="text-sm text-red-600">Debug Info (Temporary)</CardTitle>
-            </CardHeader>
-            <CardContent>
-              <pre className="text-xs whitespace-pre-wrap font-mono">
-                {JSON.stringify(debugInfo, null, 2)}
-              </pre>
-            </CardContent>
-          </Card>
         </div>
       </div>
+
+      <ManageItemTypesDialog
+        open={manageTypesOpen}
+        onOpenChange={(open) => {
+          setManageTypesOpen(open);
+          if (!open) setPendingTypeTargetItemId(null);
+        }}
+        itemTypesList={itemTypesList}
+        customTypes={customTypes}
+        onAddItemType={addItemType}
+        onDeleteItemType={deleteItemType}
+        onSelectCreated={(created) => {
+          if (pendingTypeTargetItemId) {
+            setAdditionalItems((prev) =>
+              prev.map((it) => {
+                if (it.id !== pendingTypeTargetItemId) return it;
+                const nextAmt = created.defaultAmount && it.amount === 0 ? created.defaultAmount : it.amount;
+                return {
+                  ...it,
+                  itemType: created.value,
+                  amount: nextAmt,
+                  actualCost: created.costMode === "zero" ? 0 : nextAmt,
+                };
+              })
+            );
+            setPendingTypeTargetItemId(null);
+            setManageTypesOpen(false);
+          }
+        }}
+        isAdding={isAddingType}
+        isDeleting={isDeletingType}
+      />
     </div>
   );
 }

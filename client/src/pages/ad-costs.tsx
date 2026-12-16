@@ -2,7 +2,7 @@ import { useState, useMemo } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { Badge } from "@/components/ui/badge";
@@ -37,14 +37,6 @@ import {
   PopoverTrigger,
 } from "@/components/ui/popover";
 import {
-  Command,
-  CommandEmpty,
-  CommandGroup,
-  CommandInput,
-  CommandItem,
-  CommandList,
-} from "@/components/ui/command";
-import {
   Table,
   TableBody,
   TableCell,
@@ -52,6 +44,8 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { SearchableClientSelect } from "@/components/searchable-client-select";
+import { BulkAdCostDialog } from "@/components/ad-costs/bulk-ad-cost-dialog";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import {
@@ -59,8 +53,9 @@ import {
   Search,
   DollarSign,
   CalendarIcon,
+  CalendarRange,
+  Pencil,
   Trash2,
-  Filter,
   Copy,
   Check,
 } from "lucide-react";
@@ -90,20 +85,26 @@ const platformColors: Record<string, string> = {
   Other: "bg-gray-500/10 text-gray-600 dark:text-gray-400",
 };
 
+const isCostInvoiced = (cost: AdCost) =>
+  Boolean(cost.invoiced) && String(cost.invoiced) !== "0";
+
 function AdCostForm({
   onSuccess,
   onCancel,
   clients,
   existingCampaigns = [],
   defaultValues,
+  editingCost,
 }: {
   onSuccess: () => void;
   onCancel: () => void;
   clients: Client[];
   existingCampaigns?: string[];
   defaultValues?: Partial<AdCostFormData>;
+  editingCost?: AdCost;
 }) {
   const { toast } = useToast();
+  const isEditing = !!editingCost;
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [campaignSuggestionsOpen, setCampaignSuggestionsOpen] = useState(false);
   const [keepDetails, setKeepDetails] = useState(false);
@@ -111,43 +112,41 @@ function AdCostForm({
   const form = useForm<AdCostFormData>({
     resolver: zodResolver(adCostFormSchema),
     defaultValues: {
-      clientId: defaultValues?.clientId || "",
-      date: defaultValues?.date || format(new Date(), "yyyy-MM-dd"),
-      platform: defaultValues?.platform || "Facebook",
-      campaignName: defaultValues?.campaignName || "",
-      spendBdt: defaultValues?.spendBdt || 0,
+      clientId: editingCost?.clientId || defaultValues?.clientId || "",
+      date: editingCost?.date || defaultValues?.date || format(new Date(), "yyyy-MM-dd"),
+      platform: (editingCost?.platform as any) || defaultValues?.platform || "Facebook",
+      campaignName: editingCost?.campaignName || defaultValues?.campaignName || "",
+      spendBdt:
+        editingCost !== undefined
+          ? Number(editingCost.spendBdt || 0)
+          : defaultValues?.spendBdt || 0,
     },
   });
 
-  const watchClientId = form.watch("clientId");
-
-  // Filter campaigns for the selected client
-  // Note: We need adCosts to properly filter, but passing just names for now.
-  // Ideally, we pass the full adCosts list to filter by ClientID dynamically. 
-  // For now, let's assume specific client filtering happens helper side or generic suggestions.
-  // Refined approach: Filter suggestions based on input? 
-  // Let's rely on the passed existingCampaigns which should ideally be filtered or we filter here if we had the data.
-  // To keep it simple and fast: We'll show all unique campaigns if no client selected, or client-specific if we had the map.
-  // Constraint: We don't have the client map here. 
-  // Decision: We will suggest ALL unique campaigns initially, user can pick.
-
   const mutation = useMutation({
     mutationFn: async (data: AdCostFormData) => {
+      if (isEditing && editingCost) {
+        return apiRequest("PATCH", `/api/ad-costs/${editingCost.id}`, data);
+      }
       return apiRequest("POST", "/api/ad-costs", data);
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/ad-costs"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
       toast({
-        title: "Ad cost added",
-        description: "The ad cost entry has been saved.",
+        title: isEditing ? "Ad cost updated" : "Ad cost added",
+        description: isEditing
+          ? "The ad cost entry has been updated."
+          : "The ad cost entry has been saved.",
       });
 
-      if (keepDetails) {
-        // Prepare for next entry: same client, platform, campaign. Date + 1 day.
+      if (!isEditing && keepDetails) {
         const currentValues = form.getValues();
-        const nextDate = addDays(new Date(currentValues.date), 1);
-        form.setValue("date", format(nextDate, "yyyy-MM-dd"));
-        // Keep amount? User said "more or less". Keeping it is easier to change than retyping zero.
+        const nextDate = addDays(new Date(`${currentValues.date}T00:00:00`), 1);
+        const yyyy = nextDate.getFullYear();
+        const mm = String(nextDate.getMonth() + 1).padStart(2, "0");
+        const dd = String(nextDate.getDate()).padStart(2, "0");
+        form.setValue("date", `${yyyy}-${mm}-${dd}`);
       } else {
         onSuccess();
       }
@@ -174,20 +173,15 @@ function AdCostForm({
           render={({ field }) => (
             <FormItem>
               <FormLabel>Client *</FormLabel>
-              <Select onValueChange={field.onChange} value={field.value}>
-                <FormControl>
-                  <SelectTrigger data-testid="select-client">
-                    <SelectValue placeholder="Select a client" />
-                  </SelectTrigger>
-                </FormControl>
-                <SelectContent>
-                  {clients.map((client) => (
-                    <SelectItem key={client.id} value={client.id}>
-                      {client.companyName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <FormControl>
+                <SearchableClientSelect
+                  clients={clients}
+                  value={field.value}
+                  onValueChange={field.onChange}
+                  placeholder="Select a client"
+                  data-testid="select-client"
+                />
+              </FormControl>
               <FormMessage />
             </FormItem>
           )}
@@ -204,6 +198,7 @@ function AdCostForm({
                   <PopoverTrigger asChild>
                     <FormControl>
                       <Button
+                        type="button"
                         variant="outline"
                         className={cn(
                           "w-full justify-start text-left font-normal",
@@ -221,10 +216,13 @@ function AdCostForm({
                   <PopoverContent className="w-auto p-0" align="start">
                     <Calendar
                       mode="single"
-                      selected={field.value ? new Date(field.value) : undefined}
+                      selected={field.value ? new Date(`${field.value}T00:00:00`) : undefined}
                       onSelect={(date) => {
                         if (date) {
-                          field.onChange(format(date, "yyyy-MM-dd"));
+                          const yyyy = date.getFullYear();
+                          const mm = String(date.getMonth() + 1).padStart(2, "0");
+                          const dd = String(date.getDate()).padStart(2, "0");
+                          field.onChange(`${yyyy}-${mm}-${dd}`);
                           setCalendarOpen(false);
                         }
                       }}
@@ -280,7 +278,6 @@ function AdCostForm({
                       if (existingCampaigns.length > 0) setCampaignSuggestionsOpen(true);
                     }}
                     onBlur={() => {
-                      // Allow time for click event on suggestion to fire
                       setTimeout(() => setCampaignSuggestionsOpen(false), 200);
                     }}
                     onChange={(e) => {
@@ -292,7 +289,7 @@ function AdCostForm({
                   {campaignSuggestionsOpen && existingCampaigns.length > 0 && (
                     <div className="absolute z-10 w-full mt-1 bg-popover text-popover-foreground rounded-md border shadow-md max-h-[200px] overflow-auto">
                       {existingCampaigns
-                        .filter(c => c.toLowerCase().includes((field.value || "").toLowerCase()))
+                        .filter((c) => c.toLowerCase().includes((field.value || "").toLowerCase()))
                         .slice(0, 5)
                         .map((campaign) => (
                           <div
@@ -302,14 +299,19 @@ function AdCostForm({
                               campaign === field.value && "bg-accent"
                             )}
                             onMouseDown={(e) => {
-                              e.preventDefault(); // Prevent blur
+                              e.preventDefault();
                             }}
                             onClick={() => {
                               field.onChange(campaign);
                               setCampaignSuggestionsOpen(false);
                             }}
                           >
-                            <Check className={cn("mr-2 h-4 w-4", campaign === field.value ? "opacity-100" : "opacity-0")} />
+                            <Check
+                              className={cn(
+                                "mr-2 h-4 w-4",
+                                campaign === field.value ? "opacity-100" : "opacity-0"
+                              )}
+                            />
                             {campaign}
                           </div>
                         ))}
@@ -349,26 +351,34 @@ function AdCostForm({
           )}
         />
 
-        <div className="flex items-center space-x-2 pb-2">
-          <Checkbox
-            id="keepDetails"
-            checked={keepDetails}
-            onCheckedChange={(c) => setKeepDetails(c === true)}
-          />
-          <label
-            htmlFor="keepDetails"
-            className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
-          >
-            Keep details for next entry (Date +1 day)
-          </label>
-        </div>
+        {!isEditing && (
+          <div className="flex items-center space-x-2 pb-2">
+            <Checkbox
+              id="keepDetails"
+              checked={keepDetails}
+              onCheckedChange={(c) => setKeepDetails(c === true)}
+            />
+            <label
+              htmlFor="keepDetails"
+              className="text-sm font-medium leading-none peer-disabled:cursor-not-allowed peer-disabled:opacity-70"
+            >
+              Keep details for next entry (Date +1 day)
+            </label>
+          </div>
+        )}
 
         <div className="flex justify-end gap-2 pt-2">
           <Button type="button" variant="outline" onClick={onCancel}>
             Close
           </Button>
           <Button type="submit" disabled={mutation.isPending} data-testid="button-save-ad-cost">
-            {mutation.isPending ? "Saving..." : (keepDetails ? "Save & Next" : "Save")}
+            {mutation.isPending
+              ? "Saving..."
+              : isEditing
+              ? "Save Changes"
+              : keepDetails
+              ? "Save & Next"
+              : "Save"}
           </Button>
         </div>
       </form>
@@ -378,15 +388,20 @@ function AdCostForm({
 
 export default function AdCostsPage() {
   const [dialogOpen, setDialogOpen] = useState(false);
+  const [bulkDialogOpen, setBulkDialogOpen] = useState(false);
   const [formData, setFormData] = useState<Partial<AdCostFormData> | undefined>(undefined);
+  const [editingCost, setEditingCost] = useState<AdCost | undefined>(undefined);
 
   const [searchQuery, setSearchQuery] = useState("");
   const [selectedClient, setSelectedClient] = useState<string>("all");
   const [selectedPlatform, setSelectedPlatform] = useState<string>("all");
-  const [dateRange, setDateRange] = useState<{ start: Date; end: Date }>({
-    start: startOfMonth(new Date()),
-    end: endOfMonth(new Date()),
-  });
+  const [statusFilter, setStatusFilter] = useState<"all" | "pending" | "invoiced">("all");
+  const [dateFrom, setDateFrom] = useState<string>(() =>
+    format(startOfMonth(new Date()), "yyyy-MM-dd")
+  );
+  const [dateTo, setDateTo] = useState<string>(() =>
+    format(endOfMonth(new Date()), "yyyy-MM-dd")
+  );
   const { toast } = useToast();
 
   const { data: adCosts, isLoading } = useQuery<AdCost[]>({
@@ -403,6 +418,7 @@ export default function AdCostsPage() {
     },
     onSuccess: () => {
       queryClient.invalidateQueries({ queryKey: ["/api/ad-costs"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
       toast({
         title: "Ad cost deleted",
         description: "The entry has been removed.",
@@ -421,45 +437,61 @@ export default function AdCostsPage() {
   const uniqueCampaigns = useMemo(() => {
     if (!adCosts) return [];
     const campaigns = new Set<string>();
-    adCosts.forEach(cost => {
+    adCosts.forEach((cost) => {
       if (cost.campaignName) campaigns.add(cost.campaignName);
     });
     return Array.from(campaigns);
   }, [adCosts]);
 
+  const handleEdit = (cost: AdCost) => {
+    if (isCostInvoiced(cost)) return;
+    setEditingCost(cost);
+    setFormData(undefined);
+    setDialogOpen(true);
+  };
+
   const handleDuplicate = (cost: AdCost) => {
+    setEditingCost(undefined);
     setFormData({
       clientId: cost.clientId,
-      date: format(new Date(), "yyyy-MM-dd"), // Default duplicate to today
+      date: format(new Date(), "yyyy-MM-dd"),
       platform: cost.platform as any,
       campaignName: cost.campaignName || "",
-      spendBdt: cost.spendBdt
+      spendBdt: Number(cost.spendBdt || 0),
     });
     setDialogOpen(true);
   };
 
   const openNewDialog = () => {
-    setFormData(undefined);
+    setEditingCost(undefined);
+    setFormData(
+      selectedClient !== "all" ? { clientId: selectedClient } : undefined
+    );
     setDialogOpen(true);
   };
 
   const filteredAdCosts = adCosts?.filter((cost) => {
-    const costDate = new Date(cost.date);
-    const matchesDate = costDate >= dateRange.start && costDate <= dateRange.end;
+    const matchesFrom = !dateFrom || cost.date >= dateFrom;
+    const matchesTo = !dateTo || cost.date <= dateTo;
     const matchesClient = selectedClient === "all" || cost.clientId === selectedClient;
     const matchesPlatform = selectedPlatform === "all" || cost.platform === selectedPlatform;
+    const invoiced = isCostInvoiced(cost);
+    const matchesStatus =
+      statusFilter === "all" ||
+      (statusFilter === "invoiced" && invoiced) ||
+      (statusFilter === "pending" && !invoiced);
     const matchesSearch =
       !searchQuery ||
       cost.campaignName?.toLowerCase().includes(searchQuery.toLowerCase());
-    return matchesDate && matchesClient && matchesPlatform && matchesSearch;
+    return matchesFrom && matchesTo && matchesClient && matchesPlatform && matchesStatus && matchesSearch;
   });
 
-  const totalSpend = filteredAdCosts?.reduce((sum, cost) => sum + cost.spendBdt, 0) || 0;
+  const totalSpend =
+    filteredAdCosts?.reduce((sum, cost) => sum + Number(cost.spendBdt || 0), 0) || 0;
 
   const getClientName = (clientId: string) => {
     return clients?.find((c) => c.id === clientId)?.companyName || "Unknown";
   };
-
 
   const PlatformIcon = ({ platform }: { platform: string }) => {
     const Icon = platformIcons[platform];
@@ -470,7 +502,7 @@ export default function AdCostsPage() {
   };
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-4 sm:p-6 pb-24 md:pb-6 space-y-4 sm:space-y-6">
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
           <h1 className="text-3xl font-semibold" data-testid="text-page-title">
@@ -480,40 +512,86 @@ export default function AdCostsPage() {
             Track daily advertising spend across platforms
           </p>
         </div>
-        <Dialog open={dialogOpen} onOpenChange={setDialogOpen}>
-          <DialogTrigger asChild>
-            <Button data-testid="button-add-ad-cost" onClick={openNewDialog}>
-              <Plus className="h-4 w-4 mr-2" />
-              Add Ad Cost
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="max-w-lg">
-            <DialogHeader>
-              <DialogTitle>{formData ? "Duplicate Ad Cost" : "Add Ad Cost Entry"}</DialogTitle>
-            </DialogHeader>
-            {clients && clients.length > 0 ? (
-              <AdCostForm
-                clients={clients}
-                existingCampaigns={uniqueCampaigns}
-                defaultValues={formData}
-                onSuccess={() => setDialogOpen(false)}
-                onCancel={() => setDialogOpen(false)}
-              />
-            ) : (
-              <div className="text-center py-6">
-                <p className="text-muted-foreground">
-                  Please add a client first before entering ad costs.
-                </p>
-              </div>
-            )}
-          </DialogContent>
-        </Dialog>
+        <div className="flex items-center gap-2 flex-wrap">
+          <Button
+            type="button"
+            variant="outline"
+            onClick={() => setBulkDialogOpen(true)}
+            data-testid="button-bulk-ad-cost"
+          >
+            <CalendarRange className="h-4 w-4 mr-2" />
+            Bulk Dates Entry
+          </Button>
+          <Dialog
+            open={dialogOpen}
+            onOpenChange={(open) => {
+              setDialogOpen(open);
+              if (!open) setEditingCost(undefined);
+            }}
+          >
+            <DialogTrigger asChild>
+              <Button data-testid="button-add-ad-cost" onClick={openNewDialog}>
+                <Plus className="h-4 w-4 mr-2" />
+                Add Ad Cost
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="max-w-lg">
+              <DialogHeader>
+                <DialogTitle>
+                  {editingCost
+                    ? "Edit Ad Cost Entry"
+                    : formData && formData.spendBdt !== undefined
+                    ? "Duplicate Ad Cost"
+                    : "Add Ad Cost Entry"}
+                </DialogTitle>
+              </DialogHeader>
+              {clients && clients.length > 0 ? (
+                <AdCostForm
+                  key={editingCost?.id || "new"}
+                  clients={clients}
+                  existingCampaigns={uniqueCampaigns}
+                  defaultValues={formData}
+                  editingCost={editingCost}
+                  onSuccess={() => {
+                    setDialogOpen(false);
+                    setEditingCost(undefined);
+                  }}
+                  onCancel={() => {
+                    setDialogOpen(false);
+                    setEditingCost(undefined);
+                  }}
+                />
+              ) : (
+                <div className="text-center py-6">
+                  <p className="text-muted-foreground">
+                    Please add a client first before entering ad costs.
+                  </p>
+                </div>
+              )}
+            </DialogContent>
+          </Dialog>
+        </div>
       </div>
+
+      {clients && clients.length > 0 && (
+        <BulkAdCostDialog
+          open={bulkDialogOpen}
+          onOpenChange={setBulkDialogOpen}
+          clients={clients}
+          existingAdCosts={adCosts}
+          existingCampaigns={uniqueCampaigns}
+          defaultClientId={selectedClient !== "all" ? selectedClient : ""}
+          onCreatedRange={(minD, maxD) => {
+            if (dateFrom && minD < dateFrom) setDateFrom(minD);
+            if (dateTo && maxD > dateTo) setDateTo(maxD);
+          }}
+        />
+      )}
 
       <Card>
         <CardHeader className="pb-4">
           <div className="flex flex-col gap-4">
-            <div className="flex items-center gap-4 flex-wrap">
+            <div className="flex items-center gap-3 flex-wrap">
               <div className="relative flex-1 min-w-[200px]">
                 <Search className="absolute left-3 top-1/2 -translate-y-1/2 h-4 w-4 text-muted-foreground" />
                 <Input
@@ -524,21 +602,18 @@ export default function AdCostsPage() {
                   data-testid="input-search-campaigns"
                 />
               </div>
-              <Select value={selectedClient} onValueChange={setSelectedClient}>
-                <SelectTrigger className="w-[180px]" data-testid="filter-client">
-                  <SelectValue placeholder="All Clients" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value="all">All Clients</SelectItem>
-                  {clients?.map((client) => (
-                    <SelectItem key={client.id} value={client.id}>
-                      {client.companyName}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
+              <SearchableClientSelect
+                clients={clients}
+                value={selectedClient}
+                onValueChange={setSelectedClient}
+                includeAllOption
+                allOptionLabel="All Clients"
+                allOptionValue="all"
+                className="w-[200px]"
+                data-testid="filter-client"
+              />
               <Select value={selectedPlatform} onValueChange={setSelectedPlatform}>
-                <SelectTrigger className="w-[150px]" data-testid="filter-platform">
+                <SelectTrigger className="w-[145px]" data-testid="filter-platform">
                   <SelectValue placeholder="All Platforms" />
                 </SelectTrigger>
                 <SelectContent>
@@ -550,17 +625,44 @@ export default function AdCostsPage() {
                   ))}
                 </SelectContent>
               </Select>
+              <Select
+                value={statusFilter}
+                onValueChange={(v) => setStatusFilter(v as "all" | "pending" | "invoiced")}
+              >
+                <SelectTrigger className="w-[155px]" data-testid="filter-ad-cost-status">
+                  <SelectValue placeholder="All Status" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value="all">All Status</SelectItem>
+                  <SelectItem value="pending">Pending (Not Invoiced)</SelectItem>
+                  <SelectItem value="invoiced">Invoiced</SelectItem>
+                </SelectContent>
+              </Select>
             </div>
             <div className="flex items-center gap-2 flex-wrap">
+              <Input
+                type="date"
+                value={dateFrom}
+                onChange={(e) => setDateFrom(e.target.value)}
+                className="w-[140px] h-8 text-xs"
+                aria-label="From date"
+              />
+              <span className="text-xs text-muted-foreground">to</span>
+              <Input
+                type="date"
+                value={dateTo}
+                onChange={(e) => setDateTo(e.target.value)}
+                className="w-[140px] h-8 text-xs"
+                aria-label="To date"
+              />
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() =>
-                  setDateRange({
-                    start: startOfMonth(new Date()),
-                    end: endOfMonth(new Date()),
-                  })
-                }
+                className="h-8 text-xs"
+                onClick={() => {
+                  setDateFrom(format(startOfMonth(new Date()), "yyyy-MM-dd"));
+                  setDateTo(format(endOfMonth(new Date()), "yyyy-MM-dd"));
+                }}
                 data-testid="button-this-month"
               >
                 This Month
@@ -568,15 +670,26 @@ export default function AdCostsPage() {
               <Button
                 variant="outline"
                 size="sm"
-                onClick={() =>
-                  setDateRange({
-                    start: startOfMonth(subMonths(new Date(), 1)),
-                    end: endOfMonth(subMonths(new Date(), 1)),
-                  })
-                }
+                className="h-8 text-xs"
+                onClick={() => {
+                  const prev = subMonths(new Date(), 1);
+                  setDateFrom(format(startOfMonth(prev), "yyyy-MM-dd"));
+                  setDateTo(format(endOfMonth(prev), "yyyy-MM-dd"));
+                }}
                 data-testid="button-last-month"
               >
                 Last Month
+              </Button>
+              <Button
+                variant="outline"
+                size="sm"
+                className="h-8 text-xs"
+                onClick={() => {
+                  setDateFrom("");
+                  setDateTo("");
+                }}
+              >
+                All Time
               </Button>
               <div className="ml-auto flex items-center gap-2">
                 <span className="text-sm text-muted-foreground">Total:</span>
@@ -621,66 +734,90 @@ export default function AdCostsPage() {
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {filteredAdCosts
-                    .sort((a, b) => new Date(b.date).getTime() - new Date(a.date).getTime())
-                    .map((cost) => (
-                      <TableRow key={cost.id} data-testid={`row-ad-cost-${cost.id}`}>
-                        <TableCell className="font-mono text-sm">
-                          {format(new Date(cost.date), "MMM d, yyyy")}
-                        </TableCell>
-                        <TableCell>{getClientName(cost.clientId)}</TableCell>
-                        <TableCell>
-                          <div
-                            className={cn(
-                              "inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-sm",
-                              platformColors[cost.platform] || platformColors.Other
+                  {[...filteredAdCosts]
+                    .sort((a, b) => b.date.localeCompare(a.date))
+                    .map((cost) => {
+                      const invoiced = isCostInvoiced(cost);
+                      return (
+                        <TableRow key={cost.id} data-testid={`row-ad-cost-${cost.id}`}>
+                          <TableCell className="font-mono text-sm">
+                            {format(new Date(cost.date), "MMM d, yyyy")}
+                          </TableCell>
+                          <TableCell>{getClientName(cost.clientId)}</TableCell>
+                          <TableCell>
+                            <div
+                              className={cn(
+                                "inline-flex items-center gap-1.5 px-2 py-1 rounded-md text-sm",
+                                platformColors[cost.platform] || platformColors.Other
+                              )}
+                            >
+                              <PlatformIcon platform={cost.platform} />
+                              <span>{cost.platform}</span>
+                            </div>
+                          </TableCell>
+                          <TableCell className="max-w-[200px] truncate">
+                            {cost.campaignName || "-"}
+                          </TableCell>
+                          <TableCell className="text-right font-mono font-medium">
+                            {formatCurrency(Number(cost.spendBdt || 0))}
+                          </TableCell>
+                          <TableCell className="text-center">
+                            {invoiced ? (
+                              <Badge variant="secondary" className="text-xs">
+                                Invoiced
+                              </Badge>
+                            ) : (
+                              <Badge variant="outline" className="text-xs">
+                                Pending
+                              </Badge>
                             )}
-                          >
-                            <PlatformIcon platform={cost.platform} />
-                            <span>{cost.platform}</span>
-                          </div>
-                        </TableCell>
-                        <TableCell className="max-w-[200px] truncate">
-                          {cost.campaignName || "-"}
-                        </TableCell>
-                        <TableCell className="text-right font-mono font-medium">
-                          {formatCurrency(cost.spendBdt)}
-                        </TableCell>
-                        <TableCell className="text-center">
-                          {cost.invoiced ? (
-                            <Badge variant="secondary" className="text-xs">
-                              Invoiced
-                            </Badge>
-                          ) : (
-                            <Badge variant="outline" className="text-xs">
-                              Pending
-                            </Badge>
-                          )}
-                        </TableCell>
-                        <TableCell className="text-right">
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label="Duplicate ad cost entry"
-                            onClick={() => handleDuplicate(cost)}
-                            title="Duplicate Entry"
-                            className="mr-1"
-                          >
-                            <Copy className="h-4 w-4" />
-                          </Button>
-                          <Button
-                            variant="ghost"
-                            size="icon"
-                            aria-label="Delete ad cost entry"
-                            onClick={() => deleteMutation.mutate(cost.id)}
-                            disabled={deleteMutation.isPending || !!cost.invoiced}
-                            data-testid={`button-delete-ad-cost-${cost.id}`}
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </Button>
-                        </TableCell>
-                      </TableRow>
-                    ))}
+                          </TableCell>
+                          <TableCell className="text-right whitespace-nowrap">
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label="Edit ad cost entry"
+                              onClick={() => handleEdit(cost)}
+                              disabled={invoiced}
+                              title={
+                                invoiced
+                                  ? "Cannot edit — already invoiced"
+                                  : "Edit ad cost entry"
+                              }
+                              data-testid={`button-edit-ad-cost-${cost.id}`}
+                              className="mr-0.5"
+                            >
+                              <Pencil className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label="Duplicate ad cost entry"
+                              onClick={() => handleDuplicate(cost)}
+                              title="Duplicate Entry"
+                              className="mr-0.5"
+                            >
+                              <Copy className="h-4 w-4" />
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="icon"
+                              aria-label="Delete ad cost entry"
+                              onClick={() => deleteMutation.mutate(cost.id)}
+                              disabled={deleteMutation.isPending || invoiced}
+                              title={
+                                invoiced
+                                  ? "Cannot delete — already invoiced"
+                                  : "Delete ad cost entry"
+                              }
+                              data-testid={`button-delete-ad-cost-${cost.id}`}
+                            >
+                              <Trash2 className="h-4 w-4" />
+                            </Button>
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
                 </TableBody>
               </Table>
             </div>
@@ -689,15 +826,21 @@ export default function AdCostsPage() {
               <DollarSign className="h-12 w-12 mx-auto text-muted-foreground opacity-50" />
               <h3 className="mt-4 text-lg font-medium">No ad costs found</h3>
               <p className="text-muted-foreground mt-1">
-                {searchQuery || selectedClient !== "all" || selectedPlatform !== "all"
+                {searchQuery || selectedClient !== "all" || selectedPlatform !== "all" || statusFilter !== "all"
                   ? "Try adjusting your filters"
                   : "Start tracking your ad spend"}
               </p>
-              {!searchQuery && selectedClient === "all" && selectedPlatform === "all" && (
-                <Button className="mt-4" onClick={openNewDialog}>
-                  <Plus className="h-4 w-4 mr-2" />
-                  Add Ad Cost
-                </Button>
+              {!searchQuery && selectedClient === "all" && selectedPlatform === "all" && statusFilter === "all" && (
+                <div className="mt-4 flex items-center justify-center gap-2">
+                  <Button variant="outline" onClick={() => setBulkDialogOpen(true)}>
+                    <CalendarRange className="h-4 w-4 mr-2" />
+                    Bulk Dates Entry
+                  </Button>
+                  <Button onClick={openNewDialog}>
+                    <Plus className="h-4 w-4 mr-2" />
+                    Add Ad Cost
+                  </Button>
+                </div>
               )}
             </div>
           )}

@@ -27,15 +27,17 @@ export function AccountBalanceCards({ accounts, onEdit, onDelete }: Props) {
                                 <div className="flex items-center gap-2">
                                     <div className={cn(
                                         "h-8 w-8 rounded-full flex items-center justify-center",
-                                        account.type === "Bank" ? "bg-blue-100 text-blue-600" :
-                                            account.type === "Mobile" ? "bg-pink-100 text-pink-600" :
-                                                "bg-green-100 text-green-600"
+                                        (account.type === "Bank" || account.type === "Financial Statement") ? "bg-blue-100 text-blue-600 dark:bg-blue-950/40 dark:text-blue-400" :
+                                            account.type === "Mobile" ? "bg-pink-100 text-pink-600 dark:bg-pink-950/40 dark:text-pink-400" :
+                                                "bg-green-100 text-green-600 dark:bg-green-950/40 dark:text-green-400"
                                     )}>
                                         <IconComponent className="h-4 w-4" />
                                     </div>
                                     <div>
                                         <CardTitle className="text-sm font-medium">{account.name}</CardTitle>
-                                        <p className="text-xs text-muted-foreground">{account.type}</p>
+                                        <p className="text-xs text-muted-foreground">
+                                            {account.type === "Financial Statement" ? "Bank Account" : account.type === "Mobile" ? "Mobile Banking" : account.type}
+                                        </p>
                                     </div>
                                 </div>
                             </CardHeader>

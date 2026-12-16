@@ -5,7 +5,7 @@ header('Content-Type: application/json');
 
 $database = new Database();
 $db = $database->getConnection();
-$method = $_SERVER['REQUEST_METHOD'];
+$method = get_request_method();
 
 function generate_uuid() {
     return sprintf('%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
@@ -133,11 +133,7 @@ switch ($method) {
         break;
 
     case 'DELETE':
-         $id = $_GET['id'] ?? null;
-         if (!$id) {
-             $pathInfo = explode('/', trim($_SERVER['PATH_INFO'] ?? '', '/'));
-             $id = end($pathInfo);
-         }
+         $id = get_request_id('payments');
          
          if (!$id) {
             http_response_code(400);

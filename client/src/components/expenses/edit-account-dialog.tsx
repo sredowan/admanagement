@@ -40,9 +40,9 @@ export function EditAccountDialog({ account, data, onDataChange, onClose, onSave
                                 <SelectValue placeholder="Select type" />
                             </SelectTrigger>
                             <SelectContent>
-                                <SelectItem value="Financial Statement">Financial Statement</SelectItem>
-                                <SelectItem value="Mobile">Mobile Banking</SelectItem>
-                                <SelectItem value="Cash">Cash</SelectItem>
+                                <SelectItem value="Financial Statement">Bank Account (Financial Statement)</SelectItem>
+                                <SelectItem value="Mobile">Mobile Banking (bKash/Nagad)</SelectItem>
+                                <SelectItem value="Cash">Cash in Hand</SelectItem>
                             </SelectContent>
                         </Select>
                     </div>

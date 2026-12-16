@@ -23,11 +23,18 @@ switch ($method) {
         $res = $stmt->fetch(PDO::FETCH_ASSOC);
         $metrics['totalReceived'] = floatval($res['total'] ?? 0);
         
-        // Total Outstanding (sum of due amounts from non-paid invoices)
-        $stmt = $db->prepare("SELECT SUM(due_amount) as total FROM invoices WHERE status != 'Paid'");
+        // Total Outstanding: Canonical sum of the latest invoice's due_amount per client
+        $stmt = $db->prepare("SELECT client_id, due_amount, invoice_date, id FROM invoices ORDER BY invoice_date DESC, id DESC");
         $stmt->execute();
-        $res = $stmt->fetch(PDO::FETCH_ASSOC);
-        $metrics['totalOutstanding'] = floatval($res['total'] ?? 0);
+        $allInvs = $stmt->fetchAll(PDO::FETCH_ASSOC);
+        $latestDueByClient = [];
+        foreach ($allInvs as $inv) {
+            $cId = $inv['client_id'];
+            if (!isset($latestDueByClient[$cId])) {
+                $latestDueByClient[$cId] = floatval($inv['due_amount'] ?? 0);
+            }
+        }
+        $metrics['totalOutstanding'] = array_sum($latestDueByClient);
         
         // Total Profit: Total Received - (sum of actual_cost from invoice_items for paid/partial invoices)
         $stmt = $db->prepare("

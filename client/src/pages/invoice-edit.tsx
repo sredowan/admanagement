@@ -32,6 +32,10 @@ import {
 } from "@/components/ui/table";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
+import { useInvoiceItemTypes } from "@/lib/invoice-item-types";
+import { useAppSettings } from "@/lib/settings";
+import { ManageItemTypesDialog } from "@/components/invoices/manage-item-types-dialog";
+import { SearchableClientSelect } from "@/components/searchable-client-select";
 import {
     ArrowLeft,
     CalendarIcon,
@@ -39,6 +43,7 @@ import {
     Trash2,
     Calculator,
     FileText,
+    Tag,
 } from "lucide-react";
 import type { Client, AdCost, InsertInvoice, InsertInvoiceItem, InvoiceWithDetails } from "@shared/schema";
 import { platforms, itemTypes } from "@shared/schema";
@@ -86,6 +91,21 @@ export default function InvoiceEditPage() {
 
     const [datePickerOpen, setDatePickerOpen] = useState<string | null>(null);
 
+    // Settings → New Invoice Defaults: used as fallbacks and by "Apply Settings rates"
+    const appSettings = useAppSettings();
+    const settingsFbRate = appSettings.getNumber("defaultFbDollarRate");
+    const settingsSupplierRate = appSettings.getNumber("defaultSupplierDollarRate");
+    const settingsBkashPercent = appSettings.getNumber("defaultBkashFeePercent");
+    const settingsIncludeBkash = appSettings.getBool("defaultIncludeBkashFee");
+
+    const applySettingsRates = () => {
+        setFbDollarRate(settingsFbRate);
+        setSupplierDollarRate(settingsSupplierRate);
+        setBkashFeePercent(settingsBkashPercent);
+        setIncludeBkashFee(settingsIncludeBkash);
+        toast({ title: "Rates updated from Settings", description: "Save the invoice to keep them." });
+    };
+
     // Fetch existing invoice
     const { data: invoice, isLoading: isLoadingInvoice } = useQuery<InvoiceWithDetails>({
         queryKey: ["/api/invoices", id],
@@ -99,6 +119,18 @@ export default function InvoiceEditPage() {
         queryKey: ["/api/ad-costs"],
     });
 
+    const {
+        itemTypesList,
+        customTypes,
+        getTypeMeta,
+        addItemType,
+        deleteItemType,
+        isAdding: isAddingType,
+        isDeleting: isDeletingType,
+    } = useInvoiceItemTypes(invoice ? [invoice] : undefined);
+    const [manageTypesOpen, setManageTypesOpen] = useState(false);
+    const [pendingTypeTargetItemId, setPendingTypeTargetItemId] = useState<string | null>(null);
+
     // Populate state from existing invoice
     useEffect(() => {
         if (invoice) {
@@ -109,12 +141,14 @@ export default function InvoiceEditPage() {
             setPeriodEnd(new Date(invoice.periodEnd));
             setNotes(invoice.notes || "");
 
-            setFbDollarRate(invoice.fbDollarRate);
-            setSupplierDollarRate(invoice.supplierDollarRate);
-            setBkashFeePercent(invoice.bkashFeePercent);
-            setIncludeBkashFee(invoice.includeBkashFee);
-            setMarkupPercent(invoice.markupPercent);
-            setVatPercent(invoice.vatPercent);
+            setFbDollarRate(Number(invoice.fbDollarRate) || settingsFbRate);
+            setSupplierDollarRate(Number(invoice.supplierDollarRate) || settingsSupplierRate);
+            setBkashFeePercent(Number(invoice.bkashFeePercent ?? settingsBkashPercent));
+            setIncludeBkashFee(
+                Boolean(invoice.includeBkashFee) && String(invoice.includeBkashFee) !== "0"
+            );
+            setMarkupPercent(Number(invoice.markupPercent ?? 20));
+            setVatPercent(Number(invoice.vatPercent ?? 0));
 
             // Populate Items
             const adCostItems = invoice.items?.filter(i => i.itemType === 'AdCost') || [];
@@ -132,45 +166,54 @@ export default function InvoiceEditPage() {
                 id: crypto.randomUUID(),
                 itemType: item.itemType,
                 description: item.description,
-                amount: item.amount,
-                actualCost: item.actualCost || 0 // Map existing cost
+                amount: Number(item.amount || 0),
+                actualCost: Number(item.actualCost || 0)
             }));
             setAdditionalItems(mappedAdditionalItems);
         }
-    }, [invoice]);
+    }, [invoice]); // eslint-disable-line react-hooks/exhaustive-deps
 
     const selectedClient = clients?.find((c) => c.id === selectedClientId);
 
     const availableAdCosts = useMemo(() => {
         if (!allAdCosts || !selectedClientId) return [];
+        const startStr = format(periodStart, "yyyy-MM-dd");
+        const endStr = format(periodEnd, "yyyy-MM-dd");
         return allAdCosts.filter((cost) => {
-            const costDate = new Date(cost.date);
-            // Logic: Show if (clients match) AND (not invoiced OR is currently this invoice)
             const isForThisClient = cost.clientId === selectedClientId;
-            const isInDateRange = costDate >= periodStart && costDate <= periodEnd;
-            const isNotInvoiced = !cost.invoiced;
-            const isAlreadyOnThisInvoice = cost.invoiceId === id; // IMPORTANT: Include currently linked ones
-
-            return isForThisClient && isInDateRange && (isNotInvoiced || isAlreadyOnThisInvoice);
+            const isInDateRange = cost.date >= startStr && cost.date <= endStr;
+            const isInvoiced = Boolean(cost.invoiced) && String(cost.invoiced) !== "0";
+            const isAlreadyOnThisInvoice = cost.invoiceId === id;
+            // Always show items already linked to this invoice, plus uninvoiced items in range
+            return isForThisClient && (isAlreadyOnThisInvoice || (!isInvoiced && isInDateRange));
         });
     }, [allAdCosts, selectedClientId, periodStart, periodEnd, id]);
 
     const selectedAdCosts = availableAdCosts.filter((c) => selectedAdCostIds.has(c.id));
     const totalAdSpend = selectedAdCosts.reduce((sum, c) => sum + c.spendBdt, 0);
+    const nonPreviousDueItems = additionalItems.filter((i) => i.itemType !== "PreviousDue");
+    const previousDueItems = additionalItems.filter((i) => i.itemType === "PreviousDue");
+
+    const totalNewAdditionalAmount = nonPreviousDueItems.reduce((sum, item) => sum + item.amount, 0);
+    const totalPreviousDueAmount = previousDueItems.reduce((sum, item) => sum + item.amount, 0);
     const totalAdditionalItems = additionalItems.reduce((sum, item) => sum + item.amount, 0);
     const totalAdditionalActualCost = additionalItems.reduce((sum, item) => sum + (item.actualCost || 0), 0);
 
     const adCostWithMarkup = totalAdSpend * (1 + markupPercent / 100);
-    const subtotal = adCostWithMarkup + totalAdditionalItems;
-    const vatAmount = subtotal * (vatPercent / 100);
+    // VAT applies only to new charges (not to previously taxed dues!)
+    // Must stay in step with invoice-create.tsx and the API, or re-saving an
+    // invoice that carries a rolled-forward due re-taxes that due.
+    const newChargesSubtotal = adCostWithMarkup + totalNewAdditionalAmount;
+    const vatAmount = newChargesSubtotal * (vatPercent / 100);
+    const subtotal = newChargesSubtotal + totalPreviousDueAmount;
     const bkashFee = includeBkashFee ? subtotal * (bkashFeePercent / 100) : 0;
     const totalAmount = subtotal + vatAmount + bkashFee;
 
     const usdSpend = totalAdSpend / fbDollarRate;
     const supplierPayment = usdSpend * supplierDollarRate;
 
-    // Updated Net Profit Logic
-    const netProfit = totalAmount - supplierPayment - totalAdditionalActualCost - bkashFee;
+    // Profit excludes carried-forward previous dues
+    const netProfit = (totalAmount - totalPreviousDueAmount) - supplierPayment - totalAdditionalActualCost - bkashFee;
 
     const handleClientChange = (clientId: string) => {
         // changing client might clear ad costs
@@ -212,20 +255,30 @@ export default function InvoiceEditPage() {
     };
 
     const updateAdditionalItem = (id: string, field: keyof AdditionalItem, value: any) => {
+        if (field === "itemType" && value === "__add_new_type__") {
+            setPendingTypeTargetItemId(id);
+            setManageTypesOpen(true);
+            return;
+        }
+
         setAdditionalItems(
             additionalItems.map((item) => {
                 if (item.id === id) {
                     const updated = { ...item, [field]: value };
-                    // Smart Defaults Logic for Edit Page too
-                    if (field === 'itemType') {
-                        if (value === 'Salary') {
-                            updated.actualCost = 0;
-                        } else {
-                            updated.actualCost = updated.amount;
+                    if (field === "itemType") {
+                        const meta = getTypeMeta(value);
+                        if (meta?.defaultAmount && updated.amount === 0) {
+                            updated.amount = meta.defaultAmount;
                         }
+                        const costMode = meta?.costMode ?? (value === "Salary" || value === "PreviousDue" ? "zero" : "match");
+                        updated.actualCost = costMode === "zero" ? 0 : updated.amount;
                     }
-                    if (field === 'amount' && item.itemType !== 'Salary' && item.actualCost === item.amount) {
-                        updated.actualCost = value;
+                    if (field === "amount") {
+                        const meta = getTypeMeta(item.itemType);
+                        const costMode = meta?.costMode ?? (item.itemType === "Salary" || item.itemType === "PreviousDue" ? "zero" : "match");
+                        if (costMode === "match" && item.actualCost === item.amount) {
+                            updated.actualCost = value;
+                        }
                     }
                     return updated;
                 }
@@ -296,6 +349,7 @@ export default function InvoiceEditPage() {
             queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
             queryClient.invalidateQueries({ queryKey: ["/api/invoices", id] });
             queryClient.invalidateQueries({ queryKey: ["/api/ad-costs"] });
+            queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
             queryClient.invalidateQueries({ queryKey: ["/api/dashboard/metrics"] });
             toast({
                 title: "Invoice Updated",
@@ -352,18 +406,12 @@ export default function InvoiceEditPage() {
                             <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
                                 <div className="space-y-2">
                                     <Label>Client *</Label>
-                                    <Select value={selectedClientId} onValueChange={handleClientChange}>
-                                        <SelectTrigger>
-                                            <SelectValue placeholder="Select a client" />
-                                        </SelectTrigger>
-                                        <SelectContent>
-                                            {clients?.map((client) => (
-                                                <SelectItem key={client.id} value={client.id}>
-                                                    {client.companyName}
-                                                </SelectItem>
-                                            ))}
-                                        </SelectContent>
-                                    </Select>
+                                    <SearchableClientSelect
+                                        clients={clients}
+                                        value={selectedClientId}
+                                        onValueChange={handleClientChange}
+                                        placeholder="Select a client"
+                                    />
                                 </div>
 
                                 <div className="space-y-2">
@@ -530,34 +578,54 @@ export default function InvoiceEditPage() {
                     </Card>
 
                     <Card>
-                        <CardHeader className="flex flex-row items-center justify-between gap-2">
+                        <CardHeader className="flex flex-row items-center justify-between gap-2 flex-wrap">
                             <CardTitle className="text-lg">Additional Items</CardTitle>
-                            <Button variant="outline" size="sm" onClick={addAdditionalItem}>
-                                <Plus className="h-4 w-4 mr-1" />
-                                Add Item
-                            </Button>
+                            <div className="flex items-center gap-2">
+                                <Button
+                                    type="button"
+                                    variant="ghost"
+                                    size="sm"
+                                    onClick={() => {
+                                        setPendingTypeTargetItemId(null);
+                                        setManageTypesOpen(true);
+                                    }}
+                                    data-testid="button-manage-invoice-item-types"
+                                >
+                                    <Tag className="h-4 w-4 mr-1" />
+                                    Manage / + New Type
+                                </Button>
+                                <Button type="button" variant="outline" size="sm" onClick={addAdditionalItem}>
+                                    <Plus className="h-4 w-4 mr-1" />
+                                    Add Item
+                                </Button>
+                            </div>
                         </CardHeader>
                         <CardContent>
                             {additionalItems.length === 0 ? (
                                 <div className="text-center py-6 text-muted-foreground">
-                                    Add salary, adjustments, or other charges
+                                    Add salary, service charges, adjustments, or custom item types
                                 </div>
                             ) : (
                                 <div className="space-y-3">
                                     {additionalItems.map((item) => (
-                                        <div key={item.id} className="flex items-start gap-3">
+                                        <div key={item.id} className="flex items-start gap-3 flex-wrap sm:flex-nowrap">
                                             <Select
                                                 value={item.itemType}
                                                 onValueChange={(v) => updateAdditionalItem(item.id, "itemType", v)}
                                             >
-                                                <SelectTrigger className="w-[140px]">
+                                                <SelectTrigger className="w-[155px]">
                                                     <SelectValue />
                                                 </SelectTrigger>
                                                 <SelectContent>
-                                                    <SelectItem value="Salary">Salary</SelectItem>
-                                                    <SelectItem value="Adjustment">Adjustment</SelectItem>
-                                                    <SelectItem value="PreviousDue">Previous Due</SelectItem>
-                                                    <SelectItem value="Misc">Misc</SelectItem>
+                                                    {itemTypesList.map((t) => (
+                                                        <SelectItem key={t.value} value={t.value}>
+                                                            {t.label}
+                                                        </SelectItem>
+                                                    ))}
+                                                    <Separator className="my-1" />
+                                                    <SelectItem value="__add_new_type__" className="text-primary font-medium">
+                                                        + Add New Item Type...
+                                                    </SelectItem>
                                                 </SelectContent>
                                             </Select>
                                             <Input
@@ -644,11 +712,22 @@ export default function InvoiceEditPage() {
 
                 <div className="space-y-6">
                     <Card>
-                        <CardHeader>
+                        <CardHeader className="flex flex-row items-center justify-between space-y-0 gap-2">
                             <CardTitle className="text-lg flex items-center gap-2">
                                 <Calculator className="h-4 w-4" />
                                 Rate Settings
                             </CardTitle>
+                            <Button
+                                type="button"
+                                variant="outline"
+                                size="sm"
+                                onClick={applySettingsRates}
+                                disabled={!appSettings.data}
+                                title={`FB ৳${settingsFbRate} · Supplier ৳${settingsSupplierRate} · bKash ${settingsBkashPercent}%${settingsIncludeBkash ? " (charged)" : ""}`}
+                                data-testid="button-apply-settings-rates"
+                            >
+                                Apply Settings rates
+                            </Button>
                         </CardHeader>
                         <CardContent className="space-y-4">
                             <div className="space-y-2">
@@ -657,7 +736,7 @@ export default function InvoiceEditPage() {
                                     type="number"
                                     min={1}
                                     value={fbDollarRate}
-                                    onChange={(e) => setFbDollarRate(parseFloat(e.target.value) || 122)}
+                                    onChange={(e) => setFbDollarRate(parseFloat(e.target.value) || settingsFbRate)}
                                     className="font-mono"
                                 />
                             </div>
@@ -667,7 +746,7 @@ export default function InvoiceEditPage() {
                                     type="number"
                                     min={1}
                                     value={supplierDollarRate}
-                                    onChange={(e) => setSupplierDollarRate(parseFloat(e.target.value) || 128)}
+                                    onChange={(e) => setSupplierDollarRate(parseFloat(e.target.value) || settingsSupplierRate)}
                                     className="font-mono"
                                 />
                             </div>
@@ -680,7 +759,7 @@ export default function InvoiceEditPage() {
                                         max={10}
                                         step={0.1}
                                         value={bkashFeePercent}
-                                        onChange={(e) => setBkashFeePercent(parseFloat(e.target.value) || 1.8)}
+                                        onChange={(e) => setBkashFeePercent(parseFloat(e.target.value) || 0)}
                                         className="font-mono flex-1"
                                     />
                                 </div>
@@ -743,8 +822,14 @@ export default function InvoiceEditPage() {
                             </div>
                             <div className="flex justify-between text-sm">
                                 <span className="text-muted-foreground">Additional Items</span>
-                                <span className="font-mono">{formatCurrency(totalAdditionalItems)}</span>
+                                <span className="font-mono">{formatCurrency(totalNewAdditionalAmount)}</span>
                             </div>
+                            {totalPreviousDueAmount > 0 && (
+                                <div className="flex justify-between text-sm">
+                                    <span className="text-muted-foreground">Previous Due (not taxed)</span>
+                                    <span className="font-mono">+{formatCurrency(totalPreviousDueAmount)}</span>
+                                </div>
+                            )}
                             <Separator />
                             <div className="flex justify-between text-sm">
                                 <span className="text-muted-foreground">Subtotal</span>
@@ -815,6 +900,38 @@ export default function InvoiceEditPage() {
                     </Button>
                 </div>
             </div>
+
+            <ManageItemTypesDialog
+                open={manageTypesOpen}
+                onOpenChange={(open) => {
+                    setManageTypesOpen(open);
+                    if (!open) setPendingTypeTargetItemId(null);
+                }}
+                itemTypesList={itemTypesList}
+                customTypes={customTypes}
+                onAddItemType={addItemType}
+                onDeleteItemType={deleteItemType}
+                onSelectCreated={(created) => {
+                    if (pendingTypeTargetItemId) {
+                        setAdditionalItems((prev) =>
+                            prev.map((it) => {
+                                if (it.id !== pendingTypeTargetItemId) return it;
+                                const nextAmt = created.defaultAmount && it.amount === 0 ? created.defaultAmount : it.amount;
+                                return {
+                                    ...it,
+                                    itemType: created.value,
+                                    amount: nextAmt,
+                                    actualCost: created.costMode === "zero" ? 0 : nextAmt,
+                                };
+                            })
+                        );
+                        setPendingTypeTargetItemId(null);
+                        setManageTypesOpen(false);
+                    }
+                }}
+                isAdding={isAddingType}
+                isDeleting={isDeletingType}
+            />
         </div>
     );
 }

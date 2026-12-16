@@ -5,7 +5,7 @@ header('Content-Type: application/json');
 
 $database = new Database();
 $db = $database->getConnection();
-$method = $_SERVER['REQUEST_METHOD'];
+$method = get_request_method();
 
 function generate_uuid() {
     return sprintf('%04x%04x-%04x-%04x-%04x-%04x%04x%04x',

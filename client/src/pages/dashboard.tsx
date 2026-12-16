@@ -203,25 +203,25 @@ export default function Dashboard() {
   const isLoading = metricsLoading || invoicesLoading;
 
   return (
-    <div className="p-6 space-y-6">
+    <div className="p-4 sm:p-6 pb-24 md:pb-6 space-y-4 sm:space-y-6">
       {/* Header */}
       <div className="flex items-center justify-between gap-4 flex-wrap">
         <div>
-          <h1 className="text-3xl font-bold tracking-tight" data-testid="text-page-title">
+          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight" data-testid="text-page-title">
             Financial Dashboard
           </h1>
-          <p className="text-muted-foreground mt-1">
+          <p className="text-muted-foreground mt-0.5 text-xs sm:text-sm">
             {format(new Date(), "EEEE, MMMM d, yyyy")}
           </p>
         </div>
-        <div className="flex items-center gap-2 flex-wrap">
-          <Button asChild data-testid="button-new-invoice">
+        <div className="hidden sm:flex items-center gap-2 flex-wrap">
+          <Button asChild data-testid="button-new-invoice" size="sm">
             <Link href="/invoices/new">
               <Plus className="h-4 w-4 mr-2" />
               New Invoice
             </Link>
           </Button>
-          <Button variant="outline" asChild data-testid="button-add-ad-cost">
+          <Button variant="outline" asChild data-testid="button-add-ad-cost" size="sm">
             <Link href="/ad-costs">
               <DollarSign className="h-4 w-4 mr-2" />
               Add Ad Cost
@@ -230,8 +230,47 @@ export default function Dashboard() {
         </div>
       </div>
 
+      {/* Mobile App Quick Actions Row (md:hidden) */}
+      <div className="flex md:hidden items-center gap-2 overflow-x-auto no-scrollbar py-1 -mx-4 px-4">
+        <Link
+          href="/invoices/new"
+          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-primary text-primary-foreground text-xs font-semibold shrink-0 shadow-xs active:scale-95 transition-transform"
+        >
+          <Plus className="h-3.5 w-3.5" />
+          <span>New Invoice</span>
+        </Link>
+        <Link
+          href="/expenses"
+          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-rose-500/10 text-rose-700 dark:text-rose-300 border border-rose-500/20 text-xs font-semibold shrink-0 active:scale-95 transition-transform"
+        >
+          <Receipt className="h-3.5 w-3.5" />
+          <span>Record Expense</span>
+        </Link>
+        <Link
+          href="/payments"
+          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-emerald-500/10 text-emerald-700 dark:text-emerald-300 border border-emerald-500/20 text-xs font-semibold shrink-0 active:scale-95 transition-transform"
+        >
+          <CreditCard className="h-3.5 w-3.5" />
+          <span>Log Payment</span>
+        </Link>
+        <Link
+          href="/accounting"
+          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-cyan-500/10 text-cyan-700 dark:text-cyan-300 border border-cyan-500/20 text-xs font-semibold shrink-0 active:scale-95 transition-transform"
+        >
+          <Wallet className="h-3.5 w-3.5" />
+          <span>Bank Accounts</span>
+        </Link>
+        <Link
+          href="/transactions"
+          className="flex items-center gap-1.5 px-3 py-2 rounded-xl bg-amber-500/10 text-amber-700 dark:text-amber-300 border border-amber-500/20 text-xs font-semibold shrink-0 active:scale-95 transition-transform"
+        >
+          <ArrowRight className="h-3.5 w-3.5" />
+          <span>Statements</span>
+        </Link>
+      </div>
+
       {/* Primary KPI Cards */}
-      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-4">
+      <div className="grid grid-cols-2 md:grid-cols-3 lg:grid-cols-6 gap-3 sm:gap-4">
         {isLoading ? (
           Array.from({ length: 6 }).map((_, i) => (
             <Card key={i}>

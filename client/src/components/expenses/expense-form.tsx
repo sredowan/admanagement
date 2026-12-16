@@ -8,6 +8,7 @@ import { TrendingDown } from "lucide-react";
 import { formatCurrency } from "@/lib/currency";
 import { EXPENSE_CATEGORIES } from "./constants";
 import type { Account, Client } from "@shared/schema";
+import { SearchableClientSelect } from "@/components/searchable-client-select";
 
 interface Props {
     form: UseFormReturn<any>;
@@ -91,18 +92,14 @@ export function ExpenseForm({ form, accounts, clients, onSubmit, isPending }: Pr
                                 render={({ field }) => (
                                     <FormItem>
                                         <FormLabel>Select Client</FormLabel>
-                                        <Select onValueChange={field.onChange} defaultValue={field.value || ""}>
-                                            <FormControl>
-                                                <SelectTrigger>
-                                                    <SelectValue placeholder="Select client" />
-                                                </SelectTrigger>
-                                            </FormControl>
-                                            <SelectContent>
-                                                {clients?.map((client) => (
-                                                    <SelectItem key={client.id} value={client.id}>{client.companyName}</SelectItem>
-                                                ))}
-                                            </SelectContent>
-                                        </Select>
+                                        <FormControl>
+                                            <SearchableClientSelect
+                                                clients={clients}
+                                                value={field.value || ""}
+                                                onValueChange={field.onChange}
+                                                placeholder="Select client"
+                                            />
+                                        </FormControl>
                                         <FormMessage />
                                     </FormItem>
                                 )}

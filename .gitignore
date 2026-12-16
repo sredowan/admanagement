@@ -24,3 +24,6 @@ script/test_add_client.ts
 
 # Playwright MCP test artifacts
 .playwright-mcp/
+
+# Build artifact - bundles config.local.php with DB credentials
+deploy.zip

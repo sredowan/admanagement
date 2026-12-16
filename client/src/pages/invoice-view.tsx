@@ -49,6 +49,7 @@ import {
 import { Calendar } from "@/components/ui/calendar";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
+import { useAppSettings, type InvoiceSettingKey } from "@/lib/settings";
 import {
   ArrowLeft,
   Printer,
@@ -114,15 +115,15 @@ export default function InvoiceViewPage() {
     queryKey: ["/api/payments"],
   });
 
-  const { data: settings } = useQuery<any[]>({
-    queryKey: ["/api/settings"],
-  });
+  const appSettings = useAppSettings();
 
   const { data: accounts } = useQuery<any[]>({
     queryKey: ["/api/accounts"],
   });
 
-  const getSetting = (key: string) => settings?.find((s) => s.key === key)?.value;
+  const getSetting = (key: InvoiceSettingKey) => appSettings.get(key);
+  const showMobilePayment = appSettings.getBool("showMobilePayment");
+  const showBankPayment = appSettings.getBool("showBankPayment");
 
   const paymentForm = useForm<PaymentFormData>({
     resolver: zodResolver(paymentFormSchema),
@@ -163,6 +164,8 @@ export default function InvoiceViewPage() {
       queryClient.invalidateQueries({ queryKey: ["/api/invoices", id] });
       queryClient.invalidateQueries({ queryKey: ["/api/invoices"] });
       queryClient.invalidateQueries({ queryKey: ["/api/payments"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/accounts"] });
+      queryClient.invalidateQueries({ queryKey: ["/api/dashboard"] });
       queryClient.invalidateQueries({ queryKey: ["/api/dashboard/metrics"] });
       toast({
         title: "Payment Recorded",
@@ -491,7 +494,7 @@ export default function InvoiceViewPage() {
             <div className="space-y-0.5">
               <div className="flex items-center gap-2">
                 <h2 className="text-lg font-bold tracking-tight">
-                  {getSetting("agencyName") || "AdBill Pro"}
+                  {getSetting("agencyName")}
                 </h2>
               </div>
               <div className="text-xs text-gray-500 font-medium leading-tight">
@@ -659,27 +662,31 @@ export default function InvoiceViewPage() {
           {/* Footer: Payment Details & Notes */}
           <div className="pt-3 mt-auto space-y-2">
 
-            {/* Payment Details - 2 Columns */}
+            {/* Payment Details - up to 2 columns, each block toggleable in Settings */}
+            {(showMobilePayment || showBankPayment) && (
             <div>
               <h4 className="text-[10px] font-bold text-gray-400 uppercase tracking-wider mb-1">Payment Details</h4>
-              <div className="grid grid-cols-2 gap-4 p-2 bg-gray-50 rounded border border-gray-100 print:bg-transparent print:p-0 print:border-0 print:gap-2">
+              <div className={`grid ${showMobilePayment && showBankPayment ? "grid-cols-2" : "grid-cols-1"} gap-4 p-2 bg-gray-50 rounded border border-gray-100 print:bg-transparent print:p-0 print:border-0 print:gap-2`}>
 
                 {/* Mobile Banking (First) */}
+                {showMobilePayment && (
                 <div>
                   <p className="font-semibold text-gray-900 text-xs border-b pb-0.5 mb-1">Mobile Banking</p>
                   <div className="grid grid-cols-[55px_1fr] gap-0.5 text-[10px] text-gray-600">
                     <span className="text-gray-500">Provider:</span>
-                    <span>{getSetting("mobileProvider") || "Bkash / Nagad"}</span>
+                    <span>{getSetting("mobileProvider")}</span>
 
                     <span className="text-gray-500">Number:</span>
                     <span className="font-mono text-gray-900 font-medium">{getSetting("mobileNumber") || "01XXXXXXXXX"}</span>
 
                     <span className="text-gray-500">Type:</span>
-                    <span>{getSetting("mobileType") || "Personal"}</span>
+                    <span>{getSetting("mobileType")}</span>
                   </div>
                 </div>
+                )}
 
                 {/* Bank Transfer (Second) */}
+                {showBankPayment && (
                 <div>
                   <p className="font-semibold text-gray-900 text-xs border-b pb-0.5 mb-1">Bank Transfer</p>
                   <div className="grid grid-cols-[55px_1fr] gap-0.5 text-[10px] text-gray-600">
@@ -696,9 +703,11 @@ export default function InvoiceViewPage() {
                     <span>{getSetting("bankBranch") || "Branch Name"}</span>
                   </div>
                 </div>
+                )}
 
               </div>
             </div>
+            )}
 
             {/* Notes Section */}
             {invoice.notes && (
@@ -711,7 +720,7 @@ export default function InvoiceViewPage() {
 
           {/* Final Footer */}
           <div className="pt-3 text-center">
-            <p className="text-[10px] text-gray-400 font-medium">Thank you for your business!</p>
+            <p className="text-[10px] text-gray-400 font-medium whitespace-pre-line">{getSetting("invoiceFooterNote")}</p>
           </div>
         </div>
       </div>

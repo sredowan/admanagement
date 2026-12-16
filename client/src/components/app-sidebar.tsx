@@ -8,6 +8,8 @@ import {
   Settings,
   PieChart,
   Wallet,
+  ArrowLeftRight,
+  Receipt,
 } from "lucide-react";
 import {
   Sidebar,
@@ -47,6 +49,16 @@ const mainNavItems = [
     title: "Payments",
     url: "/payments",
     icon: CreditCard,
+  },
+  {
+    title: "Transactions",
+    url: "/transactions",
+    icon: ArrowLeftRight,
+  },
+  {
+    title: "Expenses",
+    url: "/expenses",
+    icon: Receipt,
   },
   {
     title: "Accounting",

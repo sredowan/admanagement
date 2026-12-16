@@ -6,7 +6,7 @@ header('Content-Type: application/json');
 $database = new Database();
 $db = $database->getConnection();
 
-$method = $_SERVER['REQUEST_METHOD'];
+$method = get_request_method();
 
 function generate_uuid() {
     return sprintf('%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
@@ -81,12 +81,81 @@ switch ($method) {
         }
         break;
         
-    case 'DELETE':
-        $id = $_GET['id'] ?? null;
+    case 'PATCH':
+    case 'PUT':
+        $id = get_request_id('expenses');
+
         if (!$id) {
-             $pathInfo = explode('/', trim($_SERVER['PATH_INFO'] ?? '', '/'));
-             $id = end($pathInfo);
+            http_response_code(400);
+            echo json_encode(["message" => "ID is required"]);
+            exit();
         }
+
+        $data = json_decode(file_get_contents("php://input"));
+
+        try {
+            $db->beginTransaction();
+
+            $stmt = $db->prepare("SELECT * FROM expenses WHERE id = ?");
+            $stmt->execute([$id]);
+            $oldExpense = $stmt->fetch(PDO::FETCH_ASSOC);
+
+            if (!$oldExpense) {
+                $db->rollBack();
+                http_response_code(404);
+                echo json_encode(["message" => "Expense not found"]);
+                exit();
+            }
+
+            $oldAmount = floatval($oldExpense['amount']);
+            $oldAccountId = $oldExpense['account_id'];
+
+            $newAmount = isset($data->amount) ? floatval($data->amount) : $oldAmount;
+            $newAccountId = isset($data->accountId) ? $data->accountId : $oldAccountId;
+
+            if ($newAccountId !== $oldAccountId) {
+                // Refund old account
+                updateAccountBalance($db, $oldAccountId, $oldAmount);
+                // Deduct from new account
+                updateAccountBalance($db, $newAccountId, -$newAmount);
+            } else if ($newAmount !== $oldAmount) {
+                $diff = $newAmount - $oldAmount;
+                updateAccountBalance($db, $oldAccountId, -$diff);
+            }
+
+            $fields = [];
+            $params = [];
+            if (isset($data->date)) { $fields[] = "date = ?"; $params[] = $data->date; }
+            if (isset($data->amount)) { $fields[] = "amount = ?"; $params[] = $newAmount; }
+            if (isset($data->category)) { $fields[] = "category = ?"; $params[] = $data->category; }
+            if (isset($data->description)) { $fields[] = "description = ?"; $params[] = $data->description; }
+            if (isset($data->accountId)) { $fields[] = "account_id = ?"; $params[] = $newAccountId; }
+            if (isset($data->spendingType)) { $fields[] = "spending_type = ?"; $params[] = $data->spendingType; }
+            if (property_exists($data, 'linkedClientId')) { $fields[] = "linked_client_id = ?"; $params[] = $data->linkedClientId; }
+
+            if (!empty($fields)) {
+                $params[] = $id;
+                $updateSql = "UPDATE expenses SET " . implode(", ", $fields) . " WHERE id = ?";
+                $updateStmt = $db->prepare($updateSql);
+                $updateStmt->execute($params);
+            }
+
+            $db->commit();
+
+            $getStmt = $db->prepare("SELECT * FROM expenses WHERE id = ?");
+            $getStmt->execute([$id]);
+            $updatedExpense = $getStmt->fetch(PDO::FETCH_ASSOC);
+
+            echo json_encode($updatedExpense);
+        } catch (Exception $e) {
+            $db->rollBack();
+            http_response_code(500);
+            echo json_encode(["message" => "Error updating expense: " . $e->getMessage()]);
+        }
+        break;
+
+    case 'DELETE':
+        $id = get_request_id('expenses');
         
         if (!$id) {
             http_response_code(400);

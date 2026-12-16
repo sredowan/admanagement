@@ -56,8 +56,16 @@ copyDir(PHP_DIR, path.join(DEPLOY_DIR, 'php'));
 console.log("Copying API...");
 copyDir(API_DIR, path.join(DEPLOY_DIR, 'api'));
 
-// 5. Create Root .htaccess for SPA Routing
-const htaccessContent = `<IfModule mod_rewrite.c>
+// 5. Create Root .htaccess for SPA Routing + fresh index.html
+const htaccessContent = `<IfModule mod_headers.c>
+  <FilesMatch "^index\\.html$">
+    Header set Cache-Control "no-cache, no-store, must-revalidate"
+    Header set Pragma "no-cache"
+    Header set Expires "0"
+  </FilesMatch>
+</IfModule>
+
+<IfModule mod_rewrite.c>
   RewriteEngine On
   RewriteBase /
   

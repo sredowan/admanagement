@@ -5,8 +5,7 @@ header('Content-Type: application/json');
 
 $database = new Database();
 $db = $database->getConnection();
-
-$method = $_SERVER['REQUEST_METHOD'];
+$method = get_request_method();
 
 function generate_uuid() {
     return sprintf('%04x%04x-%04x-%04x-%04x-%04x%04x%04x',
@@ -20,11 +19,17 @@ function generate_uuid() {
 
 switch ($method) {
     case 'GET':
-        if (isset($_GET['id'])) {
+        $id = get_request_id('clients');
+        if ($id) {
             $stmt = $db->prepare("SELECT * FROM clients WHERE id = ?");
-            $stmt->execute([$_GET['id']]);
+            $stmt->execute([$id]);
             $client = $stmt->fetch(PDO::FETCH_ASSOC);
-            echo json_encode($client ? $client : []);
+            if (!$client) {
+                http_response_code(404);
+                echo json_encode(["message" => "Client not found"]);
+                exit();
+            }
+            echo json_encode($client);
         } else {
             $stmt = $db->prepare("SELECT * FROM clients");
             $stmt->execute();
@@ -35,7 +40,7 @@ switch ($method) {
 
     case 'POST':
         $data = json_decode(file_get_contents("php://input"));
-        
+
         if (!isset($data->companyName)) {
             http_response_code(400);
             echo json_encode(["message" => "Company Name is required"]);
@@ -45,7 +50,7 @@ switch ($method) {
         $id = generate_uuid();
         $sql = "INSERT INTO clients (id, company_name, contact_person, phone, email, billing_address, default_markup_percent, default_vat_percent, notes) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)";
         $stmt = $db->prepare($sql);
-        
+
         try {
             $stmt->execute([
                 $id,
@@ -54,51 +59,87 @@ switch ($method) {
                 $data->phone ?? null,
                 $data->email ?? null,
                 $data->billingAddress ?? null,
-                $data->defaultMarkupPercent ?? 20,
-                $data->defaultVatPercent ?? 0,
+                floatval($data->defaultMarkupPercent ?? 20),
+                floatval($data->defaultVatPercent ?? 0),
                 $data->notes ?? null
             ]);
-            
-            // Return the created object
-            $data->id = $id;
-            echo json_encode($data);
+
+            $getStmt = $db->prepare("SELECT * FROM clients WHERE id = ?");
+            $getStmt->execute([$id]);
+            http_response_code(201);
+            echo json_encode($getStmt->fetch(PDO::FETCH_ASSOC));
         } catch (Exception $e) {
             http_response_code(500);
             echo json_encode(["message" => "Error creating client: " . $e->getMessage()]);
         }
         break;
-        
+
+    case 'PATCH':
     case 'PUT':
-         // We need ID from URL usually, but let's check input or query param
-         // For REST, it should be /api/clients.php?id=... or parsed from URL
-         $id = $_GET['id'] ?? null;
-         if (!$id) {
-             http_response_code(400);
-             echo json_encode(["message" => "ID is required for update"]);
-             exit();
-         }
-         
-         $data = json_decode(file_get_contents("php://input"));
-         // Construct dynamic update SQL
-         // Simplified for now: assume full update or check specific fields
-         $sql = "UPDATE clients SET company_name=?, contact_person=?, phone=?, email=?, billing_address=?, default_markup_percent=?, default_vat_percent=?, notes=? WHERE id=?";
-         $stmt = $db->prepare($sql);
-         $stmt->execute([
-            $data->companyName,
-            $data->contactPerson ?? null,
-            $data->phone ?? null,
-            $data->email ?? null,
-            $data->billingAddress ?? null,
-            $data->defaultMarkupPercent ?? 20,
-            $data->defaultVatPercent ?? 0,
-            $data->notes ?? null,
-            $id
-         ]);
-         echo json_encode(["message" => "Client updated", "success" => true]);
+        $id = get_request_id('clients');
+        if (!$id) {
+            http_response_code(400);
+            echo json_encode(["message" => "ID is required for update"]);
+            exit();
+        }
+
+        $data = json_decode(file_get_contents("php://input"), true) ?: [];
+        $fields = [];
+        $params = [];
+
+        if (array_key_exists('companyName', $data)) {
+            $fields[] = "company_name = ?";
+            $params[] = $data['companyName'];
+        }
+        if (array_key_exists('contactPerson', $data)) {
+            $fields[] = "contact_person = ?";
+            $params[] = $data['contactPerson'];
+        }
+        if (array_key_exists('phone', $data)) {
+            $fields[] = "phone = ?";
+            $params[] = $data['phone'];
+        }
+        if (array_key_exists('email', $data)) {
+            $fields[] = "email = ?";
+            $params[] = $data['email'];
+        }
+        if (array_key_exists('billingAddress', $data)) {
+            $fields[] = "billing_address = ?";
+            $params[] = $data['billingAddress'];
+        }
+        if (array_key_exists('defaultMarkupPercent', $data)) {
+            $fields[] = "default_markup_percent = ?";
+            $params[] = floatval($data['defaultMarkupPercent']);
+        }
+        if (array_key_exists('defaultVatPercent', $data)) {
+            $fields[] = "default_vat_percent = ?";
+            $params[] = floatval($data['defaultVatPercent']);
+        }
+        if (array_key_exists('notes', $data)) {
+            $fields[] = "notes = ?";
+            $params[] = $data['notes'];
+        }
+
+        if (!empty($fields)) {
+            $params[] = $id;
+            $sql = "UPDATE clients SET " . implode(", ", $fields) . " WHERE id = ?";
+            $stmt = $db->prepare($sql);
+            $stmt->execute($params);
+        }
+
+        $getStmt = $db->prepare("SELECT * FROM clients WHERE id = ?");
+        $getStmt->execute([$id]);
+        $updated = $getStmt->fetch(PDO::FETCH_ASSOC);
+        if (!$updated) {
+            http_response_code(404);
+            echo json_encode(["message" => "Client not found"]);
+            exit();
+        }
+        echo json_encode($updated);
         break;
-        
+
     case 'DELETE':
-        $id = $_GET['id'] ?? null;
+        $id = get_request_id('clients');
         if (!$id) {
             http_response_code(400);
             echo json_encode(["message" => "ID is required for delete"]);

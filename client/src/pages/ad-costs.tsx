@@ -1,4 +1,4 @@
-import { useState, useMemo } from "react";
+import { useState, useMemo, useEffect } from "react";
 import { useQuery, useMutation } from "@tanstack/react-query";
 import { useForm } from "react-hook-form";
 import { zodResolver } from "@hookform/resolvers/zod";
@@ -46,6 +46,14 @@ import {
 } from "@/components/ui/table";
 import { SearchableClientSelect } from "@/components/searchable-client-select";
 import { BulkAdCostDialog } from "@/components/ad-costs/bulk-ad-cost-dialog";
+import {
+  SpendCurrencyToggle,
+  UsdBdtRateField,
+  usdToBdt,
+  useSpendCurrency,
+  useUsdBdtRate,
+} from "@/components/ad-costs/spend-currency";
+import { Label } from "@/components/ui/label";
 import { useToast } from "@/hooks/use-toast";
 import { queryClient, apiRequest } from "@/lib/queryClient";
 import {
@@ -108,6 +116,10 @@ function AdCostForm({
   const [calendarOpen, setCalendarOpen] = useState(false);
   const [campaignSuggestionsOpen, setCampaignSuggestionsOpen] = useState(false);
   const [keepDetails, setKeepDetails] = useState(false);
+  // Stored entries are in BDT, so editing starts in BDT mode.
+  const [currency, setCurrency] = useSpendCurrency(isEditing ? "BDT" : undefined);
+  const fx = useUsdBdtRate();
+  const [usdAmount, setUsdAmount] = useState("");
 
   const form = useForm<AdCostFormData>({
     resolver: zodResolver(adCostFormSchema),
@@ -160,7 +172,23 @@ function AdCostForm({
     },
   });
 
+  // In USD mode the BDT field is derived: USD amount × rate.
+  useEffect(() => {
+    if (currency !== "USD") return;
+    const usd = parseFloat(usdAmount);
+    const bdt = Number.isFinite(usd) && fx.rate !== null ? usdToBdt(usd, fx.rate) : 0;
+    form.setValue("spendBdt", bdt, { shouldValidate: form.formState.isSubmitted });
+  }, [currency, usdAmount, fx.rate, form]);
+
   const onSubmit = (data: AdCostFormData) => {
+    if (currency === "USD" && fx.rate === null) {
+      toast({
+        title: "Exchange rate needed",
+        description: "Wait for the live rate to load, or enter a USD → BDT rate.",
+        variant: "destructive",
+      });
+      return;
+    }
     mutation.mutate(data);
   };
 
@@ -324,12 +352,45 @@ function AdCostForm({
           )}
         />
 
+        <div className="flex items-center justify-between gap-2">
+          <span className="text-sm font-medium">Spend Currency</span>
+          <SpendCurrencyToggle value={currency} onChange={setCurrency} />
+        </div>
+
+        {currency === "USD" && (
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div className="space-y-1.5">
+              <Label htmlFor="spend-usd">Spend Amount (USD) *</Label>
+              <div className="relative">
+                <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
+                  $
+                </span>
+                <Input
+                  id="spend-usd"
+                  type="number"
+                  min={0}
+                  step={0.01}
+                  inputMode="decimal"
+                  placeholder="0.00"
+                  className="pl-8 font-mono"
+                  value={usdAmount}
+                  onChange={(e) => setUsdAmount(e.target.value)}
+                  data-testid="input-spend-usd"
+                />
+              </div>
+            </div>
+            <UsdBdtRateField fx={fx} />
+          </div>
+        )}
+
         <FormField
           control={form.control}
           name="spendBdt"
           render={({ field }) => (
             <FormItem>
-              <FormLabel>Spend Amount (BDT) *</FormLabel>
+              <FormLabel>
+                {currency === "USD" ? "Converted Amount (BDT)" : "Spend Amount (BDT) *"}
+              </FormLabel>
               <FormControl>
                 <div className="relative">
                   <span className="absolute left-3 top-1/2 -translate-y-1/2 text-muted-foreground">
@@ -339,8 +400,10 @@ function AdCostForm({
                     type="number"
                     min={0}
                     step={0.01}
-                    className="pl-8 font-mono"
+                    className={cn("pl-8 font-mono", currency === "USD" && "bg-muted/50")}
                     {...field}
+                    readOnly={currency === "USD"}
+                    tabIndex={currency === "USD" ? -1 : undefined}
                     onChange={(e) => field.onChange(parseFloat(e.target.value) || 0)}
                     data-testid="input-spend-amount"
                   />

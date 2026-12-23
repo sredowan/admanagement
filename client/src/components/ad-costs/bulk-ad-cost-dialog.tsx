@@ -45,11 +45,21 @@ import {
   Wand2,
 } from "lucide-react";
 import { cn } from "@/lib/utils";
+import {
+  SpendCurrencyToggle,
+  UsdBdtRateField,
+  usdToBdt,
+  useSpendCurrency,
+  useUsdBdtRate,
+} from "@/components/ad-costs/spend-currency";
+
+const usdFormatter = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 
 interface BulkRow {
   id: string;
   date: string;
-  spendBdt: string;
+  /** Spend in the dialog's chosen currency (USD or BDT), as typed. */
+  amount: string;
   campaignOverride?: string;
 }
 
@@ -79,7 +89,7 @@ function buildRowsForRange(startStr: string, endStr: string, defaultSpend: strin
     rows.push({
       id: crypto.randomUUID(),
       date: `${yyyy}-${mm}-${dd}`,
-      spendBdt: defaultSpend,
+      amount: defaultSpend,
     });
   }
   return rows;
@@ -107,6 +117,10 @@ export function BulkAdCostDialog({
   const [rangeEnd, setRangeEnd] = useState<string>(todayStr);
   const [defaultDailySpend, setDefaultDailySpend] = useState<string>("");
   const [skipZeroRows, setSkipZeroRows] = useState<boolean>(true);
+
+  const [currency, setCurrency] = useSpendCurrency();
+  const fx = useUsdBdtRate();
+  const symbol = currency === "USD" ? "$" : "৳";
 
   const [showPasteBox, setShowPasteBox] = useState<boolean>(false);
   const [pasteText, setPasteText] = useState<string>("");
@@ -148,7 +162,7 @@ export function BulkAdCostDialog({
 
   const handleApplyDefaultSpendToAll = () => {
     if (!defaultDailySpend.trim()) return;
-    setRows((prev) => prev.map((r) => ({ ...r, spendBdt: defaultDailySpend })));
+    setRows((prev) => prev.map((r) => ({ ...r, amount: defaultDailySpend })));
   };
 
   const handleApplyPaste = () => {
@@ -171,7 +185,7 @@ export function BulkAdCostDialog({
         parsedRows.push({
           id: crypto.randomUUID(),
           date: dateMatch[1],
-          spendBdt: cleanNum,
+          amount: cleanNum,
         });
       } else {
         const numMatch = line.replace(/,/g, "").match(/([0-9]+(?:\.[0-9]+)?)/);
@@ -183,7 +197,7 @@ export function BulkAdCostDialog({
           parsedRows.push({
             id: crypto.randomUUID(),
             date: `${yyyy}-${mm}-${dd}`,
-            spendBdt: numMatch[1],
+            amount: numMatch[1],
           });
         }
       }
@@ -215,7 +229,7 @@ export function BulkAdCostDialog({
     const dd = String(nextD.getDate()).padStart(2, "0");
     setRows((prev) => [
       ...prev,
-      { id: crypto.randomUUID(), date: `${yyyy}-${mm}-${dd}`, spendBdt: defaultDailySpend },
+      { id: crypto.randomUUID(), date: `${yyyy}-${mm}-${dd}`, amount: defaultDailySpend },
     ]);
   };
 
@@ -227,13 +241,24 @@ export function BulkAdCostDialog({
     setRows((prev) => prev.filter((r) => r.id !== id));
   };
 
+  const isUsd = currency === "USD";
+  const rateMissing = isUsd && fx.rate === null;
+
+  /** Typed row amount → BDT, or NaN when it can't be converted yet. */
+  const toBdt = (amount: number) => {
+    if (!isUsd) return amount;
+    return fx.rate === null ? NaN : usdToBdt(amount, fx.rate);
+  };
+
   const validEntries = useMemo(() => {
     return rows
       .map((r) => {
-        const spend = parseFloat(r.spendBdt);
+        const amount = parseFloat(r.amount);
+        const typed = Number.isFinite(amount) ? amount : NaN;
         return {
           date: r.date,
-          spendBdt: Number.isFinite(spend) ? spend : NaN,
+          typedAmount: typed,
+          spendBdt: toBdt(typed),
           campaignName: (r.campaignOverride ?? campaignName).trim(),
         };
       })
@@ -242,10 +267,16 @@ export function BulkAdCostDialog({
         if (skipZeroRows && e.spendBdt === 0) return false;
         return true;
       });
-  }, [rows, campaignName, skipZeroRows]);
+    // toBdt depends only on isUsd and fx.rate
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [rows, campaignName, skipZeroRows, isUsd, fx.rate]);
 
   const totalBulkSpend = useMemo(
     () => validEntries.reduce((sum, e) => sum + e.spendBdt, 0),
+    [validEntries]
+  );
+  const totalBulkUsd = useMemo(
+    () => validEntries.reduce((sum, e) => sum + e.typedAmount, 0),
     [validEntries]
   );
 
@@ -374,6 +405,24 @@ export function BulkAdCostDialog({
             </div>
           </div>
 
+          {/* Spend currency + USD→BDT rate */}
+          <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 p-3 rounded-lg border items-start">
+            <div className="space-y-1.5">
+              <Label className="text-xs font-semibold">Spend Currency</Label>
+              <div>
+                <SpendCurrencyToggle value={currency} onChange={setCurrency} />
+              </div>
+              <p className="text-[11px] text-muted-foreground">
+                {currency === "USD" ? "Amounts below are in USD, saved as BDT." : "Amounts below are in BDT."}
+              </p>
+            </div>
+            {currency === "USD" && (
+              <div className="sm:col-span-2 sm:max-w-[260px]">
+                <UsdBdtRateField fx={fx} id="bulk-usd-bdt-rate" compact />
+              </div>
+            )}
+          </div>
+
           {/* Date Range Generator + Quick Paste */}
           <div className="p-3 rounded-lg border space-y-3">
             <div className="flex items-center justify-between gap-2 flex-wrap">
@@ -448,7 +497,7 @@ export function BulkAdCostDialog({
                 />
               </div>
               <div className="space-y-1">
-                <Label htmlFor="bulk-default-spend" className="text-xs">Default Daily Spend (৳)</Label>
+                <Label htmlFor="bulk-default-spend" className="text-xs">Default Daily Spend ({symbol})</Label>
                 <div className="flex items-center gap-1">
                   <Input
                     id="bulk-default-spend"
@@ -527,7 +576,7 @@ export function BulkAdCostDialog({
                 <TableHeader>
                   <TableRow>
                     <TableHead className="w-[170px] text-xs">Date</TableHead>
-                    <TableHead className="text-xs">Spend Amount (BDT)</TableHead>
+                    <TableHead className="text-xs">Spend Amount ({currency})</TableHead>
                     <TableHead className="text-xs hidden sm:table-cell">Status / Check</TableHead>
                     <TableHead className="w-[50px] text-right text-xs"></TableHead>
                   </TableRow>
@@ -556,15 +605,15 @@ export function BulkAdCostDialog({
                           <TableCell className="py-1.5">
                             <div className="relative">
                               <span className="absolute left-2.5 top-1/2 -translate-y-1/2 text-muted-foreground text-xs">
-                                ৳
+                                {symbol}
                               </span>
                               <Input
                                 type="number"
                                 min={0}
                                 step={0.01}
                                 placeholder="0.00"
-                                value={row.spendBdt}
-                                onChange={(e) => updateRow(row.id, "spendBdt", e.target.value)}
+                                value={row.amount}
+                                onChange={(e) => updateRow(row.id, "amount", e.target.value)}
                                 className="h-8 pl-6 font-mono text-xs"
                                 data-testid={`bulk-row-spend-${index}`}
                               />
@@ -579,11 +628,17 @@ export function BulkAdCostDialog({
                                 <AlertTriangle className="h-3 w-3 mr-1" />
                                 Existing entry on date
                               </Badge>
-                            ) : row.spendBdt && parseFloat(row.spendBdt) > 0 ? (
-                              <span className="text-[11px] text-emerald-600 dark:text-emerald-400">Ready</span>
+                            ) : row.amount && parseFloat(row.amount) > 0 ? (
+                              <span className="text-[11px] text-emerald-600 dark:text-emerald-400">
+                                {isUsd
+                                  ? rateMissing
+                                    ? "Needs rate"
+                                    : `Ready · ${formatCurrency(toBdt(parseFloat(row.amount)))}`
+                                  : "Ready"}
+                              </span>
                             ) : (
                               <span className="text-[11px] text-muted-foreground">
-                                {skipZeroRows ? "Skipped (৳0)" : "৳0"}
+                                {skipZeroRows ? `Skipped (${symbol}0)` : `${symbol}0`}
                               </span>
                             )}
                           </TableCell>
@@ -619,12 +674,18 @@ export function BulkAdCostDialog({
                 onCheckedChange={(c) => setSkipZeroRows(c === true)}
               />
               <label htmlFor="skipZeroRows" className="text-xs font-medium cursor-pointer">
-                Skip empty / ৳0 rows
+                Skip empty / {symbol}0 rows
               </label>
             </div>
             <div className="text-xs text-muted-foreground">
               <span className="font-semibold text-foreground">{validEntries.length}</span> entries • Total:{" "}
               <span className="font-mono font-bold text-foreground">{formatCurrency(totalBulkSpend)}</span>
+              {isUsd && validEntries.length > 0 && (
+                <span className="font-mono"> ({usdFormatter.format(totalBulkUsd)})</span>
+              )}
+              {rateMissing && (
+                <span className="text-destructive"> · enter a USD → BDT rate</span>
+              )}
             </div>
           </div>
 
